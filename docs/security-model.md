@@ -129,14 +129,15 @@ recorded on every event, approval and `/health`.
 
 `StateStore` (`app/gateway/state.py`) holds sessions (history, injection taint), approvals and their
 encrypted raw requests, duplicate-request claims and rate-limit buckets. Backends:
-`InMemoryStateStore` (development, single process) and `SQLiteStateStore` (WAL; every
-read-modify-write in `BEGIN IMMEDIATE`; approval transitions are CAS updates). Session updates are
+`InMemoryStateStore` (development, single process), `SQLiteStateStore` (WAL; every
+read-modify-write in `BEGIN IMMEDIATE`; approval transitions are CAS updates; several processes on one
+host) and `RedisStateStore` (several hosts; optimistic `WATCH`/`MULTI` transactions retried on conflict,
+`SET NX PX` duplicate claims, key prefix per gateway; `GATEWAY_STATE_BACKEND=redis`, `GATEWAY_REDIS_URL`). Session updates are
 atomic merges (append history entry, decay/raise taint), so concurrent calls from several processes
 cannot lose history. Calls in one session are serialised within a process; different sessions run
 concurrently.
 
-**LIMITATION** — a network store (Redis) is not implemented; SQLite requires a shared file (one host
-or a shared volume). Across processes, the anomaly analysis of two *simultaneous* calls in the same
+**LIMITATION** — across processes, the anomaly analysis of two *simultaneous* calls in the same
 session may each see the history before the other's entry (both entries are recorded).
 
 ## 9. Audit and telemetry — IMPLEMENTED
@@ -160,6 +161,9 @@ session may each see the history before the other's entry (both entries are reco
 The console (`dashboard/web/index.html`) is frozen and sends no credentials. It works unchanged in
 development (loopback, or `GATEWAY_DEV_TRUSTED_CIDRS` for Docker).
 
-**LIMITATION** — in production the console needs a reverse proxy that authenticates the operator and
-injects `Authorization: Bearer <operator key>`, or a future UI change to send a token. The API itself
-never trusts the console.
+In production the console runs behind the proxy in `deploy/production/` (TESTED, see
+`docs/deployment.md` §6): the operator logs in to the proxy (HTTP Basic Auth over TLS), the proxy
+injects the operator service key, and `/admin/*` and `/train/*` are refused on that listener. The API
+itself never trusts the console. **LIMITATION** — Basic Auth with one shared operator identity; SSO and
+per-person attribution of console actions are future work (approvals are attributed to
+`console-operator`).

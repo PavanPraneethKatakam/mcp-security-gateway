@@ -980,15 +980,17 @@ version/hash on every event and approval, approvals invalidated (or revalidated)
 Concurrent calls interleaving history, replicas losing approval state, duplicate request ids racing.
 **Controls:** `StateStore` with atomic read-modify-write (SQLite `BEGIN IMMEDIATE`), CAS approval
 transitions, atomic duplicate claims, per-session serialisation in-process; production refuses
-in-memory state. **Residual:** no network state store yet; simultaneous same-session calls on two
-replicas may each be analysed without the other's entry.
+in-memory state. Multi-host: `RedisStateStore` (optimistic `WATCH`/`MULTI` CAS, `SET NX` claims),
+tested with two replicas racing on one approval. **Residual:** simultaneous same-session calls on two
+replicas may each be analysed without the other's entry (both entries are recorded).
 
 ### T12 — Rate-limit and resource abuse · STRIDE: Denial of service
 Flooding `/tool-call`, `/approvals/*`, `/admin/reset`, `/train/*`; brute-forcing keys; oversized or
 deeply nested payloads. **Controls:** token buckets per principal (and per address for auth failures)
 in the state store; reset does not reset buckets; body-size middleware (incl. chunked); nesting/string
-limits; training limited to admins and 3 jobs per 5 minutes. **Residual:** in-memory buckets are per
-process; read endpoints are not rate-limited (the console polls them).
+limits; training limited to admins and 3 jobs per 5 minutes; the production proxy adds a 1 MB body
+limit and header timeouts. **Residual:** in-memory buckets are per process (SQLite/Redis buckets are
+shared); read endpoints are not rate-limited (the console polls them).
 
 ### T13 — Model failure and analyzer timeout · STRIDE: Denial of service / Tampering
 Missing/corrupt model, crafted inputs that make an analyzer raise or stall. **Controls:** rule fallback
@@ -997,11 +999,19 @@ Missing/corrupt model, crafted inputs that make an analyzer raise or stall. **Co
 **Residual:** silent degradation in detection quality when the model falls back is visible only in
 metrics/`/health`.
 
+**Audit-chain limit.** The chain hashes are unkeyed SHA-256: `verify_integrity` detects edits,
+deletions and reordering by anyone who does not rewrite the rest of the chain, but an attacker with write
+access to the database file can recompute it. Anchoring the chain head outside the host (or keying it)
+is future work.
+
 ### T14 — Detector generalisation limits · STRIDE: (detection gap)
 Attacks phrased unlike the training templates (fluent paraphrase, leetspeak, neutrally wrapped base64),
-benign security documentation flagged as injection, long benign sessions flagged as anomalous.
-**Evidence:** `reports/evaluation_extended.md` (external datasets, adversarial transforms, workspace
-documents, long sessions). **Controls:** layered detection (rules + ML + deterministic overrides on
+benign security documentation flagged as injection, benign role-play prompts flagged as injection.
+Long benign sessions WERE flagged as anomalous (FPR 0.804 at 10 workflows) because workflow boundaries
+looked like novel transitions; fixed by learning session-boundary transitions (held-out FPR 0.000,
+recall 0.955 → 0.943; `reports/behavioral_evaluation.md`).
+**Evidence:** `reports/evaluation_extended.md`, `reports/benchmark_evaluation.md` (PromptBench,
+HarmBench, deepset, Gandalf, jailbreak; error analysis), `reports/behavioral_evaluation.md`. **Controls:** layered detection (rules + ML + deterministic overrides on
 permissions, destinations and PII, which do not depend on the classifier); human approval band.
 **Residual:** documented, measured, not solved.
 
@@ -1017,8 +1027,9 @@ permissions, destinations and PII, which do not depend on the classifier); human
 | API abuse | every HTTP route | authentication, role check, rate limiting, body/shape validation | 401 / 403 / 429 / 413 / 422, BLOCK before analysis | `audit_log` (`auth_failure`, `authz_failure`), `security` metrics; `test_api_security.py` |
 | Approval abuse | approve/deny endpoints, held-request storage | status/expiry checks, HMAC binding, identity/manifest/policy checks, re-analysis | CAS lifecycle; only the revalidated winner executes | `audit_log` (`approval_*`, `approval_replay_attempt`); `test_approval_security.py` |
 | Policy tampering | `config/policy.yaml` | strict schema, duplicate-key rejection | fail-closed startup; approval invalidation on hash change | `policy_version` on events/approvals/`/health`; `test_policy_validation.py` |
-| Session-state corruption | concurrent requests, replicas | — | atomic StateStore operations, per-session locks | concurrency tests (threads, two replicas) |
-| Audit tampering | audit database file | hash-chain verification | append-only triggers | `GET /audit/verify` |
+| Session-state corruption | concurrent requests, replicas (one host or several) | — | atomic StateStore operations (SQLite transactions / Redis WATCH-MULTI CAS), per-session locks | concurrency tests (threads, two replicas on SQLite and on Redis) |
+| Audit tampering | audit database file | hash-chain verification (`GET /audit/verify`) | append-only triggers | `test_hardening_round2.py`: edited event body, deleted and edited audit rows are detected |
+| Console / API exposure in production | browser console, agent API | proxy login (console), bearer keys (API) | TLS proxy, admin routes refused on the console listener, CSP/HSTS, body limit, unpublished gateway and Redis | `docs/deployment.md` §6 (measured request matrix) |
 
 
 ---

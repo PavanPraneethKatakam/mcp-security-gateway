@@ -2,6 +2,14 @@
 
 Status legend: **TESTED** (run in the development environment) · **NOT TESTED** · **LIMITATION**.
 
+Three modes, kept separate:
+
+| Mode | How | Auth | State | Client timestamps |
+|---|---|---|---|---|
+| Local research | `uvicorn app.main:app --reload` | loopback = dev admin | memory (or sqlite) | trusted |
+| Docker / test | `docker compose up --build` | dev mode, Docker bridge trusted | Redis | trusted (scenario runner simulates time) |
+| Production-style | `docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml ...` | HTTPS proxy + API keys | Redis with password | **not** trusted |
+
 ## 1. Local development (primary workflow) — TESTED
 
 ```bash
@@ -27,78 +35,141 @@ uvicorn app.main:app
 curl -H "Authorization: Bearer <key>" http://127.0.0.1:8000/events
 ```
 
-## 2. Production configuration — TESTED (settings) / NOT TESTED (real deployment)
-
-The production code paths are exercised by the test suite (`tests/security/test_api_security.py`,
-`test_approval_security.py`), but the project has not been deployed to a real production environment.
+## 2. Production configuration — TESTED in the production-style Docker stack (§6); not deployed to real infrastructure
 
 | Variable | Required | Notes |
 |---|---|---|
-| `GATEWAY_ENV=production` | yes | disables every development shortcut |
-| `GATEWAY_API_KEYS` / `GATEWAY_API_KEYS_FILE` | yes | SHA-256 digests only; generate with `scripts/create_api_key.py` |
+| `GATEWAY_ENV=production` | yes | disables every development shortcut (no dev principal, no trusted CIDRs) |
+| `GATEWAY_API_KEYS` / `GATEWAY_API_KEYS_FILE` | yes | SHA-256 digests only; `scripts/create_api_key.py` or `deploy/production/make_secrets.py` |
 | `GATEWAY_APPROVAL_SECRET` | yes | ≥ 32 chars, identical on every replica, **not** stored on the state volume |
-| `GATEWAY_STATE_BACKEND=sqlite`, `GATEWAY_STATE_DB_PATH` | yes | shared file for all replicas (same host or shared volume) |
-| `GATEWAY_TRUST_CLIENT_TIMESTAMPS=false` | recommended | use receipt time, not agent-reported time |
-| `GATEWAY_TRUST_FORWARDED_FOR=true` | only behind a trusted proxy | client address for the auth-failure throttle |
+| `GATEWAY_STATE_BACKEND=redis` + `GATEWAY_REDIS_URL` | yes (or `sqlite` + `GATEWAY_STATE_DB_PATH` on one host) | memory is refused in production |
+| `GATEWAY_REDIS_PREFIX` | optional | key namespace when several gateways share one Redis |
+| `GATEWAY_TRUST_CLIENT_TIMESTAMPS=false` | yes | receipt time, so an agent cannot fake slow timing to evade burst detection |
+| `GATEWAY_TRUST_FORWARDED_FOR=true` | only behind the proxy | client address for the auth-failure throttle |
 | `GATEWAY_OTEL_EXPORTER_ENDPOINT` | optional | OTLP/HTTP collector |
 | `GATEWAY_POLICY_FILE` | optional | validated at startup; a bad file stops the service |
 
-Startup fails closed if keys, the secret or a shared state backend are missing, or the policy is
-invalid.
-
-Run behind a TLS-terminating reverse proxy. The API does not implement TLS itself.
-
-**The web console in production (LIMITATION).** The frozen console sends no credentials. Put it behind
-a proxy that authenticates the operator (SSO) and injects `Authorization: Bearer <operator key>` for
-`/events`, `/approvals`, … requests, or restrict it to development use.
+Startup fails closed if keys, the secret or a shared state backend are missing, Redis is unreachable, or
+the policy is invalid. The API does not terminate TLS itself; the proxy does (§6). The gateway sets no
+CORS headers, so browsers refuse cross-origin calls; the console is same-origin behind the proxy.
 
 **Agents (HTTP mode).** Give each agent runtime its own `agent` key bound to its identity
 (`--role agent --agent-id research-agent`) and set `GATEWAY_API_TOKEN` in its environment;
 `GatewayToolClient` sends it automatically. The Streamlit dashboard and `scripts/demo.py --api` also read
 `GATEWAY_API_TOKEN`.
 
-## 3. Multi-instance (shared state) — TESTED (multi-process on one host)
+## 3. Multi-instance (shared state) — TESTED
 
-With `GATEWAY_STATE_BACKEND=sqlite` and a shared `GATEWAY_STATE_DB_PATH`, several gateway processes
-share sessions, approvals, duplicate claims and rate-limit buckets. Tests run two gateway instances
-(separate connections) on one state file and 16 threads × 4 connections racing on one approval —
-exactly one transition wins. The audit store (`data/audit_events.db`) uses cross-process
-`BEGIN IMMEDIATE` appends so its hash chains stay linear.
+| Backend | Scope | Evidence |
+|---|---|---|
+| `sqlite` | several processes on one host / volume | two gateway instances on one file; 16 threads × 4 connections race on one approval — exactly one wins |
+| `redis` | several hosts | 15 integration tests against a real `redis-server` (`tests/integration/test_redis_state.py`): compare-and-set transitions (64 attempts, 4 clients, 16 threads → 1 winner), no lost session updates, atomic token buckets, single-winner `SET NX` request claims, encrypted held requests, prefix isolation, two gateway replicas racing to approve one request (one executes, one gets 409), shared session state between replicas. Mutation-checked: removing the `WATCH` guard fails 8 of them. |
 
-**LIMITATION** — SQLite over a network filesystem is not recommended (file locking). A Redis-backed
-`StateStore` (atomic `SET NX` / Lua CAS) is the natural next step and fits the existing abstraction;
-it is **not implemented**.
+Redis operations: every read-modify-write is an optimistic `WATCH`/`MULTI` transaction retried on
+conflict; duplicate-request claims are `SET NX PX`; rate-limit buckets expire; `POST /admin/reset`
+clears sessions/approvals/claims but keeps rate-limit buckets.
 
-## 4. Docker — NOT TESTED
+**LIMITATION** — the audit store (`data/audit_events.db`) is still a SQLite file per deployment volume.
+Replicas on different hosts share state through Redis but each keeps its own audit hash chain.
 
-Docker was not available in the development environment, so the image has **never been built or run**
-there. The files were reviewed and corrected:
-
-- health checks use the unauthenticated liveness probe `GET /healthz` (`/health` requires a role)
-- the container runs as an unprivileged user (`uid 10001`)
-- state and audit data live on named volumes; the model directory is mounted read-only
-- ports bind to the host's loopback (`127.0.0.1:8000`, `127.0.0.1:8501`)
-- the stack runs in development mode with `GATEWAY_DEV_TRUSTED_CIDRS` covering Docker's bridge
-  networks, so the frozen browser console (which reaches the API through the port mapping) keeps working
-- the Streamlit container can pass `GATEWAY_DASHBOARD_TOKEN` when the gateway runs in production mode
-- all sources compile under Python 3.11 (the image's interpreter); the pinned lock file is for 3.14 and
-  is **not** used by the image
-
-To try it where Docker is available:
+## 4. Docker — TESTED (Docker Engine 29.5 / Compose 5.5 on Colima, macOS arm64)
 
 ```bash
-docker compose up --build
-# console: http://127.0.0.1:8000/ui/     streamlit: http://127.0.0.1:8501
+docker compose up --build          # redis + gateway + streamlit; console http://127.0.0.1:8000/ui/
+GATEWAY_PORT=8080 DASHBOARD_PORT=8502 docker compose up -d   # other host ports if 8000/8501 are taken
 ```
 
-Known risks to check on first build: dependency resolution for Python 3.11 (the ranges in
-`requirements.txt`), the size of the CPU-only torch wheel, and that `scripts/setup.py` completes inside
-the build (it generates data and trains the Isolation Forest).
+Verified on the built image (Python 3.11.16):
 
-## 5. Continuous integration
+- the image builds from a clean context (`.dockerignore` keeps the venv, data, datasets, secrets and
+  model binaries out); `scripts/setup.py` seeds the sandbox, generates the data and trains the
+  Isolation Forest inside the build
+- `/healthz` health check passes; `/health` reports ML mode, both models loaded, state backend `redis`
+- gateway mediation: privilege escalation and PII exfiltration BLOCK; a suspicious webhook is held,
+  approved once and executes; the replayed approval gets 409; `/audit/verify` ok; `/metrics`, `/events`,
+  `/approvals` and the console respond
+- attack scenarios: all pass with client timestamps trusted (as in the local workflow)
+- the test suite inside the container: `docker compose run --rm --no-deps -e GATEWAY_STATE_BACKEND=memory
+  gateway python -m pytest -q` → 423 passed, 17 skipped (15 Redis tests: no `redis-server` binary in the
+  app image; 2 need the built benchmark data), 3 xfailed
 
-`.github/workflows/ci.yml` installs dependencies, generates the synthetic data, validates the policy,
-runs the full test suite (model-dependent tests skip when models are absent — model binaries are not
-committed), and runs a small evaluation smoke test (`scripts/evaluate.py --limit 5 --core-only`).
-The full ML evaluation (training DistilBERT and the full evaluation) is a separate manual step because
-training takes ~40 minutes on a laptop GPU.
+Issues found by actually building and fixed: no `.dockerignore` (the whole venv and datasets were copied);
+mounting all of `app/models` replaced the image's Isolation Forest with a host pickle from another
+Python/scikit-learn version (now only the portable DistilBERT weights are mounted); a stale Docker
+Desktop credential helper in `~/.docker/config.json` (local environment); `GATEWAY_TRUST_CLIENT_TIMESTAMPS=false`
+in the test stack made the scenario runner's millisecond-spaced calls look like a machine-speed burst,
+failing the `anomalous_behavior` scenario (now `true` in the test stack, `false` in production).
+
+The image runs as an unprivileged user (uid 10001); state and audit data live on named volumes.
+
+## 5. Continuous integration — validated locally with `act`; NOT run on GitHub (no git remote)
+
+`.github/workflows/ci.yml`, two jobs, no secrets:
+
+- **test** — Python 3.11, `redis-server` from apt, CPU-only torch + `requirements.txt`, byte-compile,
+  policy validation, synthetic data + Isolation Forest (seed 42), `pytest -q -rs`, evaluation smoke test
+  (`scripts/evaluate.py --limit 5 --core-only`). Model weights are not committed, so classifier tests skip
+  and the gateway uses its rule fallback; the Redis tests run against the apt `redis-server`.
+- **docker** — builds the image, waits for the container health check, sends a privilege-escalation call
+  and requires BLOCK.
+
+Executed locally with [`act`](https://github.com/nektos/act) 0.2.89 (`catthehacker/ubuntu:act-latest`, linux/arm64,
+on Colima), which copies the repository respecting `.gitignore` — i.e. like a fresh clone:
+
+```bash
+act -j test   -P ubuntu-latest=catthehacker/ubuntu:act-latest --container-daemon-socket -
+act -j docker -P ubuntu-latest=catthehacker/ubuntu:act-latest --container-daemon-socket unix:///var/run/docker.sock
+```
+
+Result: **test** job succeeded (413 passed, 30 skipped — all skips are "trained classifier not present" or
+"benchmarks not built"); **docker** job succeeded. The first `act` run failed 9 tests: the tests decided
+"model present" from the committed `config.json`, but the weights are git-ignored, so in a fresh clone the
+ML tests ran against the rule fallback. Fixed (presence now means the weights exist); this would also have
+failed on GitHub. Differences from GitHub-hosted runners that `act` does not reproduce: x86-64 architecture
+(act ran arm64), the runner image, and the actions cache. The full ML training/evaluation is a separate
+manual step (~40 minutes of GPU training per classifier).
+
+## 6. Production-style stack — TESTED locally (HTTPS proxy, auth, Redis)
+
+```bash
+python deploy/production/make_secrets.py        # key digests + git-ignored secrets
+docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml \
+    --env-file deploy/production/.env.production up -d --build
+```
+
+- **Caddy** (`deploy/production/Caddyfile`) terminates TLS on two listeners (loopback by default;
+  `PROXY_BIND=0.0.0.0` to expose). `tls internal` uses Caddy's local CA for testing — replace with a public
+  hostname (ACME) or real certificates, and set `CONSOLE_SITE` / `API_SITE`.
+  - `:8443` console — HTTP Basic Auth (bcrypt), then the proxy calls the gateway with the operator
+    service key (the frozen console cannot send credentials). `/admin/*` and `/train/*` are refused (403),
+    so the console's "Reset data" button returns an error in this mode by design.
+  - `:9443` API — no proxy login; each client's own bearer key reaches the gateway. `/ui` is not served.
+  - HSTS, CSP (console: `'self'` + Google Fonts; API: `default-src 'none'`), `nosniff`, `X-Frame-Options
+    DENY`, `Referrer-Policy no-referrer`; 1 MB request-body limit; the `Authorization` and `Cookie`
+    headers are deleted from access logs.
+- The gateway runs in production mode without a published port, with `GATEWAY_TRUST_CLIENT_TIMESTAMPS=false`
+  and API-key digests mounted as a Docker secret. Redis requires a password and has no published port.
+
+Measured on this stack:
+
+| Request | Result |
+|---|---|
+| console, no login / wrong password | 401 / 401 |
+| console, login: `/ui/`, `/events`, `/evaluate`, scenario run | 200 |
+| console, login: `/admin/reset`, `/train/anomaly` | 403 (proxy) |
+| API, no key / invalid key | 401 / 401 |
+| API, viewer: `GET /events` / `POST /tool-call` | 200 / 403 |
+| API, agent key as its own agent / as another agent | 200 / 403 |
+| API, agent key approving | 403 |
+| API, viewer / admin `POST /admin/reset` | 403 / 200 |
+| API listener `/ui/` | 404 |
+| 2 MB body | 413 |
+| agent call held → approved through the console → executed once, `decided_by=console-operator`; replay | 409 |
+| `/audit/verify` | ok |
+| credential values (keys, console password) found in any container log | 0 of 6 |
+
+The console was loaded through the proxy in headless Chromium (Overview, Playground, Approvals, Audit log):
+no browser console errors under the CSP.
+
+**Not covered:** a real public hostname/certificate, SSO instead of Basic Auth, secret rotation, backups,
+and multi-host operation of the proxy.

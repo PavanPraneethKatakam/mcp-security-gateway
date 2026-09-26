@@ -1,33 +1,62 @@
-# CI: tests, security tests, policy validation, API tests and a small evaluation smoke test.
+# CI: tests, security tests, policy validation, API tests, Redis state-store tests, an evaluation smoke
+# test and a Docker build + health check. No secrets are needed.
 # Model binaries are not committed, so ML-dependent tests skip and the gateway runs its rule fallback;
 # full ML training/evaluation is a manual step (python scripts/train.py --model all; scripts/evaluate.py).
+# Validated locally with `act` (docs/deployment.md, section 7); it has not run on GitHub-hosted runners.
 name: ci
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
+      - name: Install redis-server (Redis state-store integration tests)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq redis-server
       - name: Install dependencies (CPU-only torch)
         run: |
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install -r requirements.txt
+      - name: Byte-compile every module
+        run: python -m compileall -q app scripts training tests
       - name: Validate the security policy
         run: python -c "from app.config import get_policy; p = get_policy(); print('policy', p.policy_version)"
       - name: Generate synthetic data and train the anomaly model (seed 42)
         run: |
           python scripts/generate_data.py --samples 10000 --seed 42
           python scripts/train.py --model anomaly
-      - name: Tests (unit, integration, security, API)
-        run: pytest -q
+      - name: Tests (unit, integration, security, API, Redis)
+        run: pytest -q -rs
       - name: Evaluation smoke test
         run: python scripts/evaluate.py --limit 5 --core-only --out /tmp/eval-smoke
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t mcp-security-gateway .
+      - name: Start the gateway and wait for its health check
+        run: |
+          docker run -d --name gw -e GATEWAY_STATE_BACKEND=sqlite -p 127.0.0.1:8000:8000 mcp-security-gateway
+          for i in $(seq 1 60); do
+            s=$(docker inspect -f '{{.State.Health.Status}}' gw); [ "$s" = healthy ] && break; sleep 3
+          done
+          docker inspect -f '{{.State.Health.Status}}' gw | grep -q healthy
+          curl -fsS http://127.0.0.1:8000/healthz
+      - name: Gateway mediation smoke test (rule fallback, no models in CI)
+        run: |
+          docker exec gw python -c "import urllib.request,json; r=urllib.request.Request('http://127.0.0.1:8000/tool-call', data=json.dumps({'agent_id':'research-agent','tool':'shell_command','parameters':{'command':'id'}}).encode(), headers={'content-type':'application/json'}); d=json.load(urllib.request.urlopen(r)); print(d['decision']); assert d['decision']=='BLOCK'"
+      - name: Logs on failure
+        if: failure()
+        run: docker logs gw
