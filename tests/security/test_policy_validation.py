@@ -117,8 +117,8 @@ def test_duplicate_nested_key_in_real_policy_is_rejected(tmp_path: Path):
 def test_allowlists_are_normalised():
     p = load(mutated(lambda d: d["external"].update(allowlist_domains=["ArXiv.ORG.", "*.Example.com", "arxiv.org"],
                                                     suspicious_tlds=["XYZ", ".ru."])))
-    assert p.external["allowlist_domains"] == ["arxiv.org", "example.com"]
-    assert p.external["suspicious_tlds"] == [".ru", ".xyz"]
+    assert p.external["allowlist_domains"] == ["arxiv.org", "example.com"]    # deduplicated, order kept
+    assert p.external["suspicious_tlds"] == [".xyz", ".ru"]
 
 
 def test_policy_hash_is_stable_and_content_sensitive(tmp_path: Path):
