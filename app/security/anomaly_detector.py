@@ -30,6 +30,10 @@ class FeatureExtractor:
         # sorted categories from policy, always including "unknown"
         self.categories = sorted({spec.category for spec in policy.tools.values()} | {"unknown"})
         self.transitions: dict[str, set[tuple[str, str]]] = {}
+        # Session-boundary pairs: (last tool of a normal workflow, first tool of a normal workflow) per
+        # role. A real session can run several legitimate workflows back to back; the training data has
+        # one workflow per sequence, so without these pairs every workflow boundary looked "novel".
+        self.boundary_transitions: dict[str, set[tuple[str, str]]] = {}
         self.tool_freq: dict[str, dict[str, float]] = {}
         self.fitted = False
 
@@ -42,13 +46,19 @@ class FeatureExtractor:
         """Learn per-role transitions and tool frequencies from normal sequences."""
         role_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         self.transitions = {}
+        firsts: dict[str, set[str]] = defaultdict(set)
+        lasts: dict[str, set[str]] = defaultdict(set)
         for agent_id, history in sequences:
             role = self._role_for(agent_id)
             trans_set = self.transitions.setdefault(role, set())
             for prev, cur in zip(history, history[1:]):
                 trans_set.add((prev.tool, cur.tool))
+            if history:
+                firsts[role].add(history[0].tool)
+                lasts[role].add(history[-1].tool)
             for entry in history:
                 role_counts[role][entry.tool] += 1
+        self.boundary_transitions = {role: {(a, b) for a in lasts[role] for b in firsts[role]} for role in firsts}
         self.tool_freq = {}
         for role, counts in role_counts.items():
             total = sum(counts.values())
@@ -107,7 +117,7 @@ class FeatureExtractor:
         allowed = set(manifest.allowed_tools) if manifest else set()
         if n >= 2:
             if self.fitted:
-                trans_set = self.transitions.get(role, set())
+                trans_set = self.transitions.get(role, set()) | self.boundary_transitions.get(role, set())
                 novel = sum(
                     1 for prev, cur in zip(window, window[1:]) if (prev.tool, cur.tool) not in trans_set
                 )
@@ -186,6 +196,10 @@ class FeatureExtractor:
                 for role, trans in self.transitions.items()
             },
             "tool_freq": {role: dict(freq) for role, freq in self.tool_freq.items()},
+            "boundary_transitions": {
+                role: sorted([list(pair) for pair in trans])
+                for role, trans in self.boundary_transitions.items()
+            },
         }
 
     @classmethod
@@ -199,6 +213,11 @@ class FeatureExtractor:
             for role, pairs in data.get("transitions", {}).items()
         }
         obj.tool_freq = {role: dict(freq) for role, freq in data.get("tool_freq", {}).items()}
+        # Absent in models trained before the session-boundary fix: those keep their original behaviour.
+        obj.boundary_transitions = {
+            role: {tuple(pair) for pair in pairs}
+            for role, pairs in data.get("boundary_transitions", {}).items()
+        }
         return obj
 
 

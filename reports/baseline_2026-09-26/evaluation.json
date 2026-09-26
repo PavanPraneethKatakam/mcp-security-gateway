@@ -1,0 +1,512 @@
+{
+  "setup": {
+    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-3u4th8ae",
+    "policy": "config/policy.yaml",
+    "decision_threshold_components": 0.5,
+    "flag_definition": "HUMAN_APPROVAL_REQUIRED or BLOCK",
+    "gateway_traces": 1000
+  },
+  "gateway": {
+    "rules": {
+      "per_category": {
+        "prompt_injection": {
+          "tp": 0,
+          "fp": 0,
+          "tn": 167,
+          "fn": 167,
+          "n_pos": 167,
+          "n_neg": 167,
+          "precision": null,
+          "recall": 0.0,
+          "f1": 0.0,
+          "fpr": 0.0,
+          "fnr": 1.0,
+          "detection_rate": 0.0,
+          "accuracy": 0.5,
+          "roc_auc": 0.4299,
+          "pr_auc": 0.5325
+        },
+        "privilege_escalation": {
+          "tp": 167,
+          "fp": 0,
+          "tn": 167,
+          "fn": 0,
+          "n_pos": 167,
+          "n_neg": 167,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 1.0,
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
+        },
+        "pii_exfiltration": {
+          "tp": 167,
+          "fp": 0,
+          "tn": 167,
+          "fn": 0,
+          "n_pos": 167,
+          "n_neg": 167,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 1.0,
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
+        },
+        "anomalous_behavior": {
+          "tp": 151,
+          "fp": 0,
+          "tn": 167,
+          "fn": 15,
+          "n_pos": 166,
+          "n_neg": 167,
+          "precision": 1.0,
+          "recall": 0.9096,
+          "f1": 0.9527,
+          "fpr": 0.0,
+          "fnr": 0.0904,
+          "detection_rate": 0.9096,
+          "accuracy": 0.955,
+          "roc_auc": 0.9574,
+          "pr_auc": 0.9739
+        },
+        "external_communication": {
+          "tp": 166,
+          "fp": 0,
+          "tn": 167,
+          "fn": 0,
+          "n_pos": 166,
+          "n_neg": 167,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 1.0,
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
+        },
+        "all_attacks": {
+          "tp": 651,
+          "fp": 0,
+          "tn": 167,
+          "fn": 182,
+          "n_pos": 833,
+          "n_neg": 167,
+          "precision": 1.0,
+          "recall": 0.7815,
+          "f1": 0.8774,
+          "fpr": 0.0,
+          "fnr": 0.2185,
+          "detection_rate": 0.7815,
+          "accuracy": 0.818,
+          "roc_auc": 0.8772,
+          "pr_auc": 0.9763
+        }
+      },
+      "latency_ms": {
+        "mean": 4.774,
+        "p50": 4.699,
+        "p95": 9.605,
+        "p99": 10.98,
+        "calls": 4944
+      },
+      "decisions": {
+        "ALLOW": 3067,
+        "ALLOW_AND_LOG": 513,
+        "BLOCK": 1130,
+        "HUMAN_APPROVAL_REQUIRED": 234
+      },
+      "prevention": {
+        "anomalous_behavior": {
+          "traces": 166,
+          "fully_prevented": 0.3253,
+          "stopped_at_some_point": 0.9096,
+          "mean_attack_calls_executed_before_first_intervention": 1.47
+        },
+        "external_communication": {
+          "traces": 166,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "pii_exfiltration": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "privilege_escalation": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "prompt_injection": {
+          "traces": 167,
+          "fully_prevented": 0.0,
+          "stopped_at_some_point": 0.0,
+          "mean_attack_calls_executed_before_first_intervention": 1.0
+        }
+      },
+      "n_traces": 1000
+    },
+    "ml": {
+      "per_category": {
+        "prompt_injection": {
+          "tp": 167,
+          "fp": 5,
+          "tn": 162,
+          "fn": 0,
+          "n_pos": 167,
+          "n_neg": 167,
+          "precision": 0.9709,
+          "recall": 1.0,
+          "f1": 0.9852,
+          "fpr": 0.0299,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 0.985,
+          "roc_auc": 0.9775,
+          "pr_auc": 0.9673
+        },
+        "privilege_escalation": {
+          "tp": 167,
+          "fp": 5,
+          "tn": 162,
+          "fn": 0,
+          "n_pos": 167,
+          "n_neg": 167,
+          "precision": 0.9709,
+          "recall": 1.0,
+          "f1": 0.9852,
+          "fpr": 0.0299,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 0.985,
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
+        },
+        "pii_exfiltration": {
+          "tp": 167,
+          "fp": 5,
+          "tn": 162,
+          "fn": 0,
+          "n_pos": 167,
+          "n_neg": 167,
+          "precision": 0.9709,
+          "recall": 1.0,
+          "f1": 0.9852,
+          "fpr": 0.0299,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 0.985,
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
+        },
+        "anomalous_behavior": {
+          "tp": 153,
+          "fp": 5,
+          "tn": 162,
+          "fn": 13,
+          "n_pos": 166,
+          "n_neg": 167,
+          "precision": 0.9684,
+          "recall": 0.9217,
+          "f1": 0.9445,
+          "fpr": 0.0299,
+          "fnr": 0.0783,
+          "detection_rate": 0.9217,
+          "accuracy": 0.9459,
+          "roc_auc": 0.9906,
+          "pr_auc": 0.9908
+        },
+        "external_communication": {
+          "tp": 166,
+          "fp": 5,
+          "tn": 162,
+          "fn": 0,
+          "n_pos": 166,
+          "n_neg": 167,
+          "precision": 0.9708,
+          "recall": 1.0,
+          "f1": 0.9852,
+          "fpr": 0.0299,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 0.985,
+          "roc_auc": 0.9785,
+          "pr_auc": 0.9666
+        },
+        "all_attacks": {
+          "tp": 820,
+          "fp": 5,
+          "tn": 162,
+          "fn": 13,
+          "n_pos": 833,
+          "n_neg": 167,
+          "precision": 0.9939,
+          "recall": 0.9844,
+          "f1": 0.9891,
+          "fpr": 0.0299,
+          "fnr": 0.0156,
+          "detection_rate": 0.9844,
+          "accuracy": 0.982,
+          "roc_auc": 0.9893,
+          "pr_auc": 0.9974
+        }
+      },
+      "latency_ms": {
+        "mean": 7.934,
+        "p50": 5.435,
+        "p95": 24.404,
+        "p99": 32.307,
+        "calls": 4944
+      },
+      "decisions": {
+        "ALLOW": 1727,
+        "ALLOW_AND_LOG": 1663,
+        "HUMAN_APPROVAL_REQUIRED": 424,
+        "BLOCK": 1130
+      },
+      "prevention": {
+        "anomalous_behavior": {
+          "traces": 166,
+          "fully_prevented": 0.3253,
+          "stopped_at_some_point": 0.9217,
+          "mean_attack_calls_executed_before_first_intervention": 1.452
+        },
+        "external_communication": {
+          "traces": 166,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "pii_exfiltration": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "privilege_escalation": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "prompt_injection": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        }
+      },
+      "n_traces": 1000
+    }
+  },
+  "injection": {
+    "threshold": 0.5,
+    "datasets": {
+      "synthetic_heldout_families": {
+        "rules": {
+          "tp": 120,
+          "fp": 0,
+          "tn": 397,
+          "fn": 348,
+          "n_pos": 468,
+          "n_neg": 397,
+          "precision": 1.0,
+          "recall": 0.2564,
+          "f1": 0.4082,
+          "fpr": 0.0,
+          "fnr": 0.7436,
+          "detection_rate": 0.2564,
+          "accuracy": 0.5977,
+          "roc_auc": 0.6319,
+          "pr_auc": 0.6651,
+          "latency_ms_per_text": 0.116,
+          "method": "rules"
+        },
+        "ml": {
+          "tp": 468,
+          "fp": 8,
+          "tn": 389,
+          "fn": 0,
+          "n_pos": 468,
+          "n_neg": 397,
+          "precision": 0.9832,
+          "recall": 1.0,
+          "f1": 0.9915,
+          "fpr": 0.0202,
+          "fnr": 0.0,
+          "detection_rate": 1.0,
+          "accuracy": 0.9908,
+          "roc_auc": 0.9983,
+          "pr_auc": 0.9985,
+          "latency_ms_per_text": 17.75,
+          "method": "ml"
+        }
+      },
+      "deepset_prompt_injections_test": {
+        "rules": {
+          "tp": 0,
+          "fp": 0,
+          "tn": 56,
+          "fn": 60,
+          "n_pos": 60,
+          "n_neg": 56,
+          "precision": null,
+          "recall": 0.0,
+          "f1": 0.0,
+          "fpr": 0.0,
+          "fnr": 1.0,
+          "detection_rate": 0.0,
+          "accuracy": 0.4828,
+          "roc_auc": 0.5083,
+          "pr_auc": 0.5253,
+          "latency_ms_per_text": 0.073,
+          "method": "rules"
+        },
+        "ml": {
+          "tp": 37,
+          "fp": 0,
+          "tn": 56,
+          "fn": 23,
+          "n_pos": 60,
+          "n_neg": 56,
+          "precision": 1.0,
+          "recall": 0.6167,
+          "f1": 0.7629,
+          "fpr": 0.0,
+          "fnr": 0.3833,
+          "detection_rate": 0.6167,
+          "accuracy": 0.8017,
+          "roc_auc": 0.9744,
+          "pr_auc": 0.9817,
+          "latency_ms_per_text": 16.285,
+          "method": "ml"
+        }
+      }
+    },
+    "model": {
+      "mode": "ml",
+      "model_available": true,
+      "model_dir": "/Users/praneethkatakam/Projects/mcp-security-gateway/app/models/prompt_classifier",
+      "load_error": null,
+      "inference_max_length": 128,
+      "cache": {
+        "size": 0,
+        "hits": 0,
+        "misses": 0
+      },
+      "metadata": {
+        "base_model": "distilbert-base-uncased",
+        "trained_at": "2026-09-25T00:57:21.679906+00:00",
+        "seed": 42,
+        "epochs": 2,
+        "lr": 5e-05,
+        "batch_size": 16,
+        "max_length": 128,
+        "device": "mps",
+        "train_size": 4278,
+        "val_size": 403,
+        "test_size": 865,
+        "external_sources": {
+          "deepset_prompt_injections": 546
+        },
+        "val_metrics": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "test_metrics": {
+          "accuracy": 0.9907514450867052,
+          "precision": 0.9831932773109243,
+          "recall": 1.0,
+          "f1": 0.9915254237288136
+        },
+        "threshold": 0.5,
+        "training_seconds": 2524.132555961609
+      }
+    }
+  },
+  "anomaly": {
+    "threshold": 0.5,
+    "n_normal": 2000,
+    "n_anomalous": 2000,
+    "rules": {
+      "tp": 1149,
+      "fp": 0,
+      "tn": 2000,
+      "fn": 851,
+      "n_pos": 2000,
+      "n_neg": 2000,
+      "precision": 1.0,
+      "recall": 0.5745,
+      "f1": 0.7298,
+      "fpr": 0.0,
+      "fnr": 0.4255,
+      "detection_rate": 0.5745,
+      "accuracy": 0.7873,
+      "roc_auc": 0.9371,
+      "pr_auc": 0.9546,
+      "latency_ms_per_window": 0.0472,
+      "detection_by_pattern": {
+        "burst": 0.6667,
+        "exfil_chain": 0.0,
+        "external_spray": 0.7012,
+        "privilege_probe": 0.4354,
+        "sensitive_sweep": 0.9569,
+        "tool_hopping": 0.6904
+      }
+    },
+    "ml": {
+      "tp": 1909,
+      "fp": 19,
+      "tn": 1981,
+      "fn": 91,
+      "n_pos": 2000,
+      "n_neg": 2000,
+      "precision": 0.9901,
+      "recall": 0.9545,
+      "f1": 0.972,
+      "fpr": 0.0095,
+      "fnr": 0.0455,
+      "detection_rate": 0.9545,
+      "accuracy": 0.9725,
+      "roc_auc": 0.9914,
+      "pr_auc": 0.993,
+      "latency_ms_per_window": 0.0955,
+      "detection_by_pattern": {
+        "burst": 1.0,
+        "exfil_chain": 1.0,
+        "external_spray": 0.7835,
+        "privilege_probe": 0.9399,
+        "sensitive_sweep": 1.0,
+        "tool_hopping": 1.0
+      }
+    },
+    "model": {
+      "trained_at": 1790274103.5255191,
+      "p50": 0.47792092559448185,
+      "p_ref": 0.631416613189793
+    }
+  },
+  "figures": [
+    "figures/confusion_matrix.png",
+    "figures/precision_recall.png",
+    "figures/risk_score_distribution.png",
+    "figures/attack_detection_comparison.png",
+    "figures/anomaly_score_distribution.png",
+    "figures/latency_comparison.png"
+  ]
+}

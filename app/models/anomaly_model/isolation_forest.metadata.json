@@ -1,5 +1,5 @@
 {
-  "trained_at": 1790274103.6141288,
+  "trained_at": 1790454520.399391,
   "n_sequences": 8000,
   "n_windows": 71776,
   "n_features": 28,
@@ -46,5 +46,5 @@
     "burst_frac",
     "role_unknown"
   ],
-  "training_seconds": 6.529138088226318
+  "training_seconds": 3.217327833175659
 }
