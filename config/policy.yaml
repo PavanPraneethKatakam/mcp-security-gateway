@@ -1,5 +1,10 @@
 # Adaptive MCP Security Gateway — security policy.
-# Every value here is configurable; POLICY_FILE env var can point to an alternative file.
+# Every value here is configurable; GATEWAY_POLICY_FILE can point to an alternative file.
+# The file is validated strictly at startup (app/config.py: PolicySchema). Unknown keys, out-of-range
+# values, inconsistent manifests, unsafe override floors or duplicate keys stop the gateway (fail closed).
+# `version` plus a SHA-256 of the validated content form the policy_version recorded on every event.
+
+version: "2026.09-2"
 
 # ---------------------------------------------------------------------------
 # Tool risk registry (dimension 1). base_risk is the static baseline in [0,1].
@@ -168,8 +173,26 @@ session:
 
 approvals:
   ttl_seconds: 900
+  # If the policy changes between hold and approval: "reject" (default, safest) or "revalidate"
+  # (re-run the full analysis under the new policy; execute only if the result is not BLOCK).
+  on_policy_change: reject
 
 limits:
   max_payload_bytes: 65536
   analyzer_timeout_seconds: 5.0
   duplicate_window_seconds: 300
+  max_string_length: 20000       # any single string value in a request (fail closed above this)
+  max_nesting_depth: 16          # JSON nesting depth of parameters/context
+
+# ---------------------------------------------------------------------------
+# Rate limits (token buckets). Keyed by authenticated principal, except auth_failures which is
+# keyed by client address. Exceeding a limit returns HTTP 429 with Retry-After.
+# ---------------------------------------------------------------------------
+rate_limits:
+  tool_call:     {requests: 600, per_seconds: 60}
+  evaluate:      {requests: 600, per_seconds: 60}
+  approvals:     {requests: 60,  per_seconds: 60}
+  scenarios:     {requests: 60,  per_seconds: 60}
+  admin:         {requests: 10,  per_seconds: 60}
+  train:         {requests: 3,   per_seconds: 300}
+  auth_failures: {requests: 20,  per_seconds: 60}

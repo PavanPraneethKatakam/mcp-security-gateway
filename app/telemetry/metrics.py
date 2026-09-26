@@ -116,6 +116,12 @@ class GatewayMetrics:
         self._latency_total: deque[float] = deque(maxlen=5000)
         self._analyzer_latency: dict[str, deque[float]] = {}
         self._composite_scores: deque[float] = deque(maxlen=5000)
+        self._model_latency: deque[float] = deque(maxlen=5000)
+        # Security counters: auth_failure, authz_failure, rate_limited, approval_requested,
+        # approval_approved, approval_denied, approval_expired, approval_replay_attempt,
+        # approval_revalidation_failed, fail_closed, model_failure, policy_violation, ...
+        self.security: defaultdict[str, int] = defaultdict(int)
+        self.overrides: defaultdict[str, int] = defaultdict(int)
 
     def record_call(
         self,
@@ -126,6 +132,8 @@ class GatewayMetrics:
         latency_ms: float,
         analyzer_latency: dict[str, float],
         executed: bool,
+        overrides: list[str] | None = None,
+        model_latency_ms: float | None = None,
     ) -> None:
         """Record one intercepted tool call."""
         decision_upper = decision.upper()
@@ -146,6 +154,12 @@ class GatewayMetrics:
 
             self._latency_total.append(latency_f)
             self._composite_scores.append(composite_f)
+            if model_latency_ms is not None:
+                self._model_latency.append(float(model_latency_ms))
+            for name in overrides or []:
+                self.overrides[name] += 1
+                if name in ("permission_violation", "unknown_agent", "unknown_tool"):
+                    self.security["policy_violation"] += 1
 
             for name, value in analyzer_latency.items():
                 samples = self._analyzer_latency.get(name)
@@ -171,10 +185,17 @@ class GatewayMetrics:
                 pass
 
     def record_error(self, kind: str) -> None:
-        """Record a gateway error."""
+        """Record a gateway error. Analyzer errors/timeouts are also fail-closed events."""
         with self._lock:
             self.errors += 1
             self.errors_by_kind[kind] += 1
+            if kind.startswith(("timeout:", "analyzer:", "validation")):
+                self.security["fail_closed"] += 1
+
+    def record_security(self, kind: str, n: int = 1) -> None:
+        """Count a security-relevant event (never pass credentials or raw data here)."""
+        with self._lock:
+            self.security[kind] += n
 
     def snapshot(self) -> dict[str, Any]:
         """Return a consistent snapshot of counts and latency/score statistics."""
@@ -200,8 +221,11 @@ class GatewayMetrics:
                 "latency": {
                     "total": total_latency_stats,
                     "analyzers": analyzer_latency_stats,
+                    "model_inference": _stats_from_deque(self._model_latency),
                 },
                 "scores": score_stats,
+                "security": dict(self.security),
+                "overrides": dict(self.overrides),
             }
 
     def reset(self) -> None:
@@ -218,6 +242,9 @@ class GatewayMetrics:
             self._latency_total = deque(maxlen=5000)
             self._analyzer_latency = {}
             self._composite_scores = deque(maxlen=5000)
+            self._model_latency = deque(maxlen=5000)
+            self.security = defaultdict(int)
+            self.overrides = defaultdict(int)
 
 
 metrics = GatewayMetrics()

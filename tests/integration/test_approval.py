@@ -1,8 +1,10 @@
-"""Human-in-the-loop approvals: the approval store (``app.gateway.approval``) and the HTTP API.
+"""Human-in-the-loop approvals: the approval records (``app.gateway.approval``), the gateway's
+revalidating resolution path and the HTTP API.
 
-The gateway only creates an ``ApprovalRequest`` for ``HUMAN_APPROVAL_REQUIRED`` decisions, so
-these tests create pending items directly through the store API (the same call the gateway
-makes) and then resolve them, which keeps the assertions independent of risk thresholds.
+Approvals are created through the real gateway path (a call that scores HUMAN_APPROVAL_REQUIRED) or,
+where a test needs control over timing, through ``ApprovalManager.create`` with the same arguments
+the gateway uses. Resolution always goes through ``SecurityGateway.resolve_approval`` — the only code
+path that can execute an approved call.
 """
 
 from __future__ import annotations
@@ -26,19 +28,19 @@ def client() -> Iterator[TestClient]:
         yield test_client
 
 
-def _pending(gateway: Any, event_id: str = "evt-approval", *, ttl_ago: float = 0.0):
-    """Create a pending approval the way ``SecurityGateway._handle_locked`` does."""
+def _pending(gateway: Any, event_id: str = "evt-approval", *, ttl_ago: float = 0.0,
+             path: str = "notes/meeting_notes.txt", session_id: str | None = None):
+    """Create a pending approval with the same arguments ``SecurityGateway`` uses."""
+    req = make_request("read_file", {"path": path}, session_id=session_id)
+    req.request_id = f"req-{event_id}"
     return gateway.approvals.create(
-        event_id=event_id,
-        request=make_request("read_file", {"path": "notes.txt"}),
-        redacted_params={"path": "***redacted***"},
-        risk_score=0.82,
-        reasons=["held for human review"],
+        event_id=event_id, request=req, redacted_params={"path": "***redacted***"},
+        risk_score=0.82, reasons=["held for human review"], policy=gateway.policy,
         now=time.time() - ttl_ago,
     )
 
 
-def test_pending_approval_can_be_approved(gateway):
+async def test_pending_approval_can_be_approved(gateway):
     item = _pending(gateway)
 
     assert item.status is ApprovalStatus.PENDING
@@ -46,56 +48,63 @@ def test_pending_approval_can_be_approved(gateway):
     assert item.tool == "read_file"
     assert item.agent_id == "research-agent"
     assert item.parameters == {"path": "***redacted***"}
+    assert item.policy_version == gateway.policy.policy_version
+    assert len(item.request_hash) == 64
     assert [a.approval_id for a in gateway.approvals.list(ApprovalStatus.PENDING)] == [item.approval_id]
 
-    resolved, raw = gateway.approvals.resolve(item.approval_id, True, reviewer="alice", note="looks fine")
+    resolved = await gateway.resolve_approval(item.approval_id, True, reviewer="alice", note="looks fine")
 
     assert resolved.status is ApprovalStatus.APPROVED
     assert resolved.decided_by == "alice"
     assert resolved.note == "looks fine"
     assert resolved.decided_at is not None
-    assert raw is not None and raw.tool == "read_file"
+    assert resolved.executed is True and resolved.tool_error is None
+    assert resolved.revalidation and resolved.revalidation["decision"] != "BLOCK"
     assert gateway.approvals.list(ApprovalStatus.PENDING) == []
+    assert gateway.state.get_raw_request(item.approval_id) is None      # raw data deleted
 
     with pytest.raises(ApprovalError) as excinfo:
-        gateway.approvals.resolve(item.approval_id, True)
+        await gateway.resolve_approval(item.approval_id, True)
     assert excinfo.value.status_code == 409
 
 
-def test_denied_approval_does_not_yield_the_raw_request(gateway):
+async def test_denied_approval_never_executes(gateway):
     item = _pending(gateway, "evt-deny")
 
-    resolved, raw = gateway.approvals.resolve(item.approval_id, False, reviewer="bob", note="not needed")
+    resolved = await gateway.resolve_approval(item.approval_id, False, reviewer="bob", note="not needed")
 
     assert resolved.status is ApprovalStatus.DENIED
     assert resolved.decided_by == "bob"
-    assert raw is None
+    assert resolved.executed is False and resolved.tool_result is None
+    assert gateway.state.get_raw_request(item.approval_id) is None
     assert gateway.approvals.get(item.approval_id).status is ApprovalStatus.DENIED
 
 
-def test_unknown_approval_raises_not_found(gateway):
+async def test_unknown_approval_raises_not_found(gateway):
     with pytest.raises(ApprovalError) as excinfo:
         gateway.approvals.get("missing-approval")
     assert excinfo.value.status_code == 404
 
     with pytest.raises(ApprovalError) as excinfo:
-        gateway.approvals.resolve("missing-approval", True)
+        await gateway.resolve_approval("missing-approval", True)
     assert excinfo.value.status_code == 404
 
 
-def test_expired_approval_cannot_be_approved(gateway):
+async def test_expired_approval_cannot_be_approved(gateway):
     ttl = gateway.approvals.ttl
     item = _pending(gateway, "evt-expired", ttl_ago=ttl + 5)
 
     assert gateway.approvals.get(item.approval_id).status is ApprovalStatus.EXPIRED
 
     with pytest.raises(ApprovalError) as excinfo:
-        gateway.approvals.resolve(item.approval_id, True)
+        await gateway.resolve_approval(item.approval_id, True)
     assert excinfo.value.status_code == 410
     assert "expired" in str(excinfo.value)
 
     expired = {a.approval_id for a in gateway.approvals.list(ApprovalStatus.EXPIRED)}
     assert item.approval_id in expired
+    kinds = [r["kind"] for r in gateway.store.audit_log()]
+    assert "approval_expired" in kinds and "approval_replay_attempt" in kinds
 
 
 def test_approval_endpoints_approve_and_deny(client):
@@ -113,8 +122,9 @@ def test_approval_endpoints_approve_and_deny(client):
     assert approved.status_code == 200
     approved_body = approved.json()
     assert approved_body["status"] == ApprovalStatus.APPROVED.value
-    assert approved_body["decided_by"] == "carol"
-    assert approved_body["note"] == "ok"
+    # Attributed to the authenticated principal, never to the client-supplied reviewer label.
+    assert approved_body["decided_by"] == "local-dev"
+    assert approved_body["note"] == "[label: carol] ok"
 
     denied = client.post(f"/approvals/{deny_item.approval_id}/deny", json={"reviewer": "dave"})
     assert denied.status_code == 200
@@ -134,13 +144,10 @@ def test_expired_approval_is_rejected_with_410_over_http(client):
 
 
 async def test_approved_tool_output_is_scanned_and_taints_the_session(gateway):
-    req = make_request("read_file", {"path": "research/untrusted_webpage.html"}, session_id="approval-taint")
-    req.request_id = "approval-taint-1"
-    item = gateway.approvals.create(event_id="evt-taint", request=req, redacted_params=req.parameters,
-                                    risk_score=0.75, reasons=["test"])
+    item = _pending(gateway, "evt-taint", path="research/untrusted_webpage.html", session_id="approval-taint")
 
     resolved = await gateway.resolve_approval(item.approval_id, approve=True, reviewer="tester")
 
-    assert resolved.tool_error is None
-    session = gateway.sessions[gateway._session_key(req)]
+    assert resolved.tool_error is None and resolved.executed
+    session = gateway.state.get_session("approval-taint")
     assert session.injection_taint >= gateway.policy.session["taint_threshold"]

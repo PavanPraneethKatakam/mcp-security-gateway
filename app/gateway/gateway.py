@@ -1,10 +1,15 @@
 """The security gateway: validate → analyze (6 dimensions) → score → decide → execute/hold/block → audit.
 
 Fail-closed rules:
-  * malformed request, oversized payload, invalid tool name → BLOCK (nothing executed)
+  * malformed request, oversized payload/string, excessive nesting, invalid tool name → BLOCK
   * unknown tool / missing agent identity                  → permission score 1.0 + override → BLOCK
   * an analyzer raising or timing out                        → that dimension scores 1.0 (method "error")
   * ML model unavailable/corrupt                             → analyzer falls back to rules (never crashes)
+  * an approved call whose request, identity or policy changed, or that now scores BLOCK → not executed
+
+Concurrency: calls in the same session are serialised (history order matters); calls in different
+sessions run concurrently. Session updates are atomic read-modify-writes in the ``StateStore``, so
+they stay consistent across processes when a shared backend is configured.
 """
 
 from __future__ import annotations
@@ -14,17 +19,21 @@ import json
 import re
 import time
 import uuid
+from collections import OrderedDict
 from typing import Any, Protocol
 
 from opentelemetry.trace import Status, StatusCode
 
-from app.config import Policy, Settings, get_policy
-from app.gateway.approval import ApprovalManager, ApprovalRequest
+from app.config import AGENT_ID_PATTERN, TOOL_NAME_PATTERN, Policy, Settings, get_policy
+from app.gateway.approval import ApprovalError, ApprovalManager
 from app.gateway.decision_engine import executes_immediately
 from app.gateway.risk_scorer import score_risk
+from app.gateway.state import InMemoryStateStore, StateStore
 from app.gateway.store import EventStore
 from app.mcp.schemas import (
     DIMENSIONS,
+    ApprovalRecord,
+    ApprovalStatus,
     Decision,
     DimensionScore,
     GatewayResponse,
@@ -49,11 +58,20 @@ from app.telemetry.metrics import metrics
 from app.telemetry.traces import current_trace_id, get_tracer, span_attributes_for_scores
 
 log = get_logger(__name__)
-TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+TOOL_NAME_RE = re.compile(TOOL_NAME_PATTERN)
+AGENT_ID_RE = re.compile(AGENT_ID_PATTERN)
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
-# Analyzer order matters: anomaly uses permission/DLP results; external uses DLP/injection.
+# Analyzer order (documented and used for reporting). Dependencies: behavioral_anomaly reads
+# permission_scope + data_sensitivity; external_risk reads data_sensitivity + prompt_injection.
 ANALYZER_ORDER = ("tool_risk", "permission_scope", "data_sensitivity",
                   "prompt_injection", "behavioral_anomaly", "external_risk")
+# The same dependencies as execution stages: analyzers inside a stage are independent and run in
+# parallel; each stage sees every result of the previous stages. Results are identical to running
+# ANALYZER_ORDER sequentially.
+ANALYZER_STAGES = (("tool_risk", "permission_scope", "data_sensitivity", "prompt_injection"),
+                   ("behavioral_anomaly", "external_risk"))
 
 
 class ToolExecutor(Protocol):
@@ -70,7 +88,8 @@ def default_analyzers(settings: Settings | None = None, policy: Policy | None = 
     otherwise they share the process-wide cached detectors."""
     injection = anomaly = None
     if settings is not None:
-        injection = PromptInjectionDetector(settings.detection_mode, settings.injection_model_path)
+        injection = PromptInjectionDetector(settings.detection_mode, settings.injection_model_path,
+                                            cache_size=settings.injection_cache_size)
         anomaly = AnomalyDetector(settings.detection_mode, settings.anomaly_model_file, policy or get_policy())
     return {
         "tool_risk": ToolRiskAnalyzer(),
@@ -82,49 +101,81 @@ def default_analyzers(settings: Settings | None = None, policy: Policy | None = 
     }
 
 
+def _depth_and_longest(value: Any, depth: int = 0) -> tuple[int, int]:
+    """(max nesting depth, longest string) of a JSON-like value."""
+    if isinstance(value, dict):
+        items = [_depth_and_longest(v, depth + 1) for v in value.values()]
+        items += [(depth + 1, len(str(k))) for k in value]
+    elif isinstance(value, (list, tuple)):
+        items = [_depth_and_longest(v, depth + 1) for v in value]
+    elif isinstance(value, str):
+        return depth, len(value)
+    else:
+        return depth, 0
+    if not items:
+        return depth, 0
+    return max(d for d, _ in items), max(n for _, n in items)
+
+
 class SecurityGateway:
     def __init__(self, policy: Policy, settings: Settings, executor: ToolExecutor,
-                 store: EventStore, approvals: ApprovalManager,
-                 analyzers: dict[str, Analyzer] | None = None) -> None:
+                 store: EventStore, approvals: ApprovalManager | None = None,
+                 analyzers: dict[str, Analyzer] | None = None, state: StateStore | None = None) -> None:
         self.policy = policy
         self.settings = settings
         self.executor = executor
         self.store = store
-        self.approvals = approvals
+        if state is None:
+            state = approvals.state if approvals is not None else InMemoryStateStore(uuid.uuid4().hex)
+        self.state = state
+        self.approvals = approvals or ApprovalManager(state, policy.approvals["ttl_seconds"],
+                                                      uuid.uuid4().hex, audit=store.audit)
         self.analyzers = analyzers or default_analyzers()
-        self.sessions: dict[str, SessionState] = {}
-        self._recent: dict[str, tuple[float, GatewayResponse]] = {}
-        self._lock = asyncio.Lock()
+        self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         self.tracer = get_tracer("gateway")
 
     # ------------------------------------------------------------------ helpers
     def _session_key(self, req: ToolCallRequest) -> str:
         return req.context.session_id or f"agent:{req.agent_id or 'anonymous'}"
 
+    def _session_lock(self, key: str) -> asyncio.Lock:
+        lock = self._session_locks.get(key)
+        if lock is None:
+            lock = self._session_locks[key] = asyncio.Lock()
+            while len(self._session_locks) > 10_000:           # bound memory; drop idle locks
+                old_key, old = next(iter(self._session_locks.items()))
+                if old.locked():
+                    break
+                self._session_locks.pop(old_key)
+        else:
+            self._session_locks.move_to_end(key)
+        return lock
+
     def _validate(self, req: ToolCallRequest) -> str | None:
+        limits = self.policy.limits
         if not TOOL_NAME_RE.match(req.tool or ""):
             return "invalid tool name"
+        if req.agent_id is not None and not AGENT_ID_RE.match(req.agent_id):
+            return "invalid agent_id"
+        if req.context.session_id is not None and not SESSION_ID_RE.match(req.context.session_id):
+            return "invalid session_id"
+        if req.request_id is not None and not REQUEST_ID_RE.match(req.request_id):
+            return "invalid request_id"
         try:
-            size = len(json.dumps(req.model_dump(mode="json")))
+            dumped = req.model_dump(mode="json")
+            size = len(json.dumps(dumped))
         except (TypeError, ValueError):
             return "request is not JSON-serialisable"
-        if size > self.policy.limits["max_payload_bytes"]:
-            return f"payload of {size} bytes exceeds limit of {int(self.policy.limits['max_payload_bytes'])}"
-        if req.agent_id is not None and not re.match(r"^[A-Za-z0-9_.:-]{1,64}$", req.agent_id):
-            return "invalid agent_id"
-        return None
-
-    def _check_duplicate(self, req: ToolCallRequest) -> GatewayResponse | None:
-        now = time.time()
-        window = self.policy.limits["duplicate_window_seconds"]
-        for rid in [k for k, (t, _) in self._recent.items() if now - t > window]:
-            self._recent.pop(rid, None)
-        if req.request_id and req.request_id in self._recent:
-            prev = self._recent[req.request_id][1]
-            return prev.model_copy(update={
-                "tool_result": None,
-                "error": "duplicate request_id; original decision returned, tool not re-executed",
-            })
+        if size > limits["max_payload_bytes"]:
+            return f"payload of {size} bytes exceeds limit of {int(limits['max_payload_bytes'])}"
+        depth, longest = _depth_and_longest(dumped)
+        if depth > limits.get("max_nesting_depth", 16):
+            return f"request nesting depth {depth} exceeds limit of {int(limits.get('max_nesting_depth', 16))}"
+        if longest > limits.get("max_string_length", 20000):
+            return f"a string of {longest} characters exceeds limit of {int(limits.get('max_string_length', 20000))}"
+        ts = req.context.timestamp
+        if ts is not None and not (ts == ts and abs(ts) < 1e11):       # NaN / absurd values
+            return "invalid context.timestamp"
         return None
 
     async def _run_analyzer(self, name: str, ctx: AnalysisContext) -> DimensionScore:
@@ -146,17 +197,16 @@ class SecurityGateway:
                                   latency_ms=(time.perf_counter() - start) * 1000)
         if not result.latency_ms:
             result.latency_ms = (time.perf_counter() - start) * 1000
+        if result.method == "fallback":
+            metrics.record_security("model_failure")
         return result
 
-    def _scan_tool_output(self, result: Any, session: SessionState) -> dict[str, Any] | None:
-        """Scan text returned by a tool for indirect prompt injection; taint the session if high."""
-        text = json.dumps(result, default=str) if not isinstance(result, str) else result
-        if not text.strip():
-            return None
+    def _scan_tool_output(self, result: Any) -> dict[str, Any] | None:
+        """Score the text a tool returned for indirect prompt injection (does not mutate state)."""
         detector = getattr(self.analyzers.get("prompt_injection"), "detector", None) or get_injection_detector()
-        verdict = detector.score_text(text)
-        if verdict["score"] >= self.policy.session["taint_threshold"]:
-            session.injection_taint = max(session.injection_taint, verdict["score"])
+        verdict = detector.score_tool_output(result)
+        if verdict is None:
+            return None
         return {"score": round(verdict["score"], 4), "method": verdict["method"],
                 "tainted": verdict["score"] >= self.policy.session["taint_threshold"]}
 
@@ -165,10 +215,13 @@ class SecurityGateway:
         expl = RiskExplanation(final_score=1.0, decision=Decision.BLOCK, weighted_score=1.0, peak_score=1.0,
                                overrides=["malformed_request"], reasons=[f"Rejected before analysis: {error}"])
         event = SecurityEvent(
-            request_id=req.request_id or uuid.uuid4().hex, agent_id=req.agent_id, tool=req.tool[:64],
-            session_id=req.context.session_id, parameters={"_redacted": "rejected request"},
+            request_id=(req.request_id or "")[:128] or uuid.uuid4().hex,
+            agent_id=(req.agent_id or None) and req.agent_id[:64], tool=(req.tool or "")[:64],
+            session_id=(req.context.session_id or None) and req.context.session_id[:128],
+            parameters={"_redacted": "rejected request"},
             scores={d: 1.0 for d in DIMENSIONS}, composite_score=1.0, decision=Decision.BLOCK,
             explanation=expl, trace_id=current_trace_id(), detection_mode=self.settings.detection_mode,
+            policy_version=self.policy.policy_version,
         )
         self.store.add(event)
         metrics.record_error("validation")
@@ -184,11 +237,17 @@ class SecurityGateway:
             request=req, policy=self.policy, tool_spec=self.policy.tools.get(req.tool),
             manifest=self.policy.agents.get(req.agent_id or ""), session=session,
         )
-        for name in ANALYZER_ORDER:
+
+        async def run(name: str) -> DimensionScore:
             with self.tracer.start_as_current_span(f"analyzer.{name}") as aspan:
-                ctx.prior[name] = await self._run_analyzer(name, ctx)
-                aspan.set_attribute("risk.score", ctx.prior[name].score)
-                aspan.set_attribute("analyzer.method", ctx.prior[name].method)
+                result = await self._run_analyzer(name, ctx)
+                aspan.set_attribute("risk.score", result.score)
+                aspan.set_attribute("analyzer.method", result.method)
+                return result
+
+        for stage in ANALYZER_STAGES:
+            results = await asyncio.gather(*(run(name) for name in stage))
+            ctx.prior.update(dict(zip(stage, results)))
         scores = {d: ctx.prior[d] for d in DIMENSIONS}
         return ctx, scores, score_risk(scores, self.policy)
 
@@ -197,8 +256,7 @@ class SecurityGateway:
         error = self._validate(req)
         if error:
             return {"decision": Decision.BLOCK.value, "risk_score": 1.0, "error": error, "scores": {}, "reasons": [error]}
-        live = self.sessions.get(self._session_key(req), SessionState())
-        session = SessionState(history=list(live.history), injection_taint=live.injection_taint)
+        session = self.state.get_session(self._session_key(req))      # snapshot copy
         _, scores, explanation = await self._analyze(req, session)
         return {
             "decision": explanation.decision.value,
@@ -206,33 +264,47 @@ class SecurityGateway:
             "scores": {d: round(s.score, 4) for d, s in scores.items()},
             "explanation": explanation.model_dump(mode="json"),
             "dimension_details": {d: s.model_dump(mode="json") for d, s in scores.items()},
+            "policy_version": self.policy.policy_version,
         }
 
-    async def handle(self, req: ToolCallRequest) -> GatewayResponse:
+    async def handle(self, req: ToolCallRequest, submitted_by: str | None = None) -> GatewayResponse:
         t0 = time.perf_counter()
         with self.tracer.start_as_current_span("gateway.tool_call") as span:
             req = req.model_copy(deep=True)
-            req.request_id = req.request_id or uuid.uuid4().hex
-            span.set_attribute("request.id", req.request_id)
-            span.set_attribute("agent.id", req.agent_id or "")
-            span.set_attribute("tool.name", req.tool)
-
             error = self._validate(req)
+            req.request_id = req.request_id or uuid.uuid4().hex
+            span.set_attribute("request.id", req.request_id[:128])
+            span.set_attribute("agent.id", (req.agent_id or "")[:64])
+            span.set_attribute("tool.name", (req.tool or "")[:64])
             if error:
                 span.set_status(Status(StatusCode.ERROR, error))
                 return self._blocked_response(req, error)
 
-            async with self._lock:   # serialise per-gateway so session history stays consistent
-                dup = self._check_duplicate(req)
-                if dup:
-                    span.set_attribute("gateway.duplicate", True)
-                    return dup
-                response = await self._handle_locked(req, span, t0)
-                self._recent[req.request_id] = (time.time(), response)
-                return response
+            claimed, previous = self.state.claim_request(
+                req.request_id, time.time(), self.policy.limits["duplicate_window_seconds"])
+            if not claimed:
+                span.set_attribute("gateway.duplicate", True)
+                metrics.record_security("duplicate_request")
+                if previous:
+                    prev = GatewayResponse.model_validate_json(previous)
+                    return prev.model_copy(update={
+                        "tool_result": None,
+                        "error": "duplicate request_id; original decision returned, tool not re-executed"})
+                return GatewayResponse(
+                    decision=Decision.BLOCK, risk_score=1.0, event_id="", request_id=req.request_id,
+                    reasons=["Duplicate request_id while the original is still being processed"],
+                    scores={}, error="duplicate request_id in flight; not executed")
 
-    async def _handle_locked(self, req: ToolCallRequest, span: Any, t0: float) -> GatewayResponse:
-        session = self.sessions.setdefault(self._session_key(req), SessionState())
+            async with self._session_lock(self._session_key(req)):
+                response = await self._handle_session(req, span, t0, submitted_by)
+            self.state.store_response(req.request_id, response.model_copy(update={"tool_result": None})
+                                      .model_dump_json())
+            return response
+
+    async def _handle_session(self, req: ToolCallRequest, span: Any, t0: float,
+                              submitted_by: str | None = None) -> GatewayResponse:
+        key = self._session_key(req)
+        session = self.state.get_session(key)
         ctx, scores, explanation = await self._analyze(req, session)
         decision = explanation.decision
 
@@ -242,57 +314,76 @@ class SecurityGateway:
             session_id=req.context.session_id, tool=req.tool, parameters=redacted,
             scores={d: round(s.score, 4) for d, s in scores.items()}, dimension_details=scores,
             composite_score=explanation.final_score, decision=decision, explanation=explanation,
-            detection_mode=self.settings.detection_mode,
+            detection_mode=self.settings.detection_mode, policy_version=self.policy.policy_version,
+            submitted_by=submitted_by,
         )
 
         tool_result: Any = None
-        approval: ApprovalRequest | None = None
+        approval: ApprovalRecord | None = None
+        scan: dict[str, Any] | None = None
         reasons = list(explanation.reasons)
         if executes_immediately(decision):
             tool_result, event.tool_error = await self._execute(req)
             event.executed = event.tool_error is None
             if event.executed:
-                scan = self._scan_tool_output(tool_result, session)
+                scan = self._scan_tool_output(tool_result)
                 if scan and scan["tainted"]:
                     reasons.append(f"Tool output contains possible prompt injection ({scan['score']:.2f}); "
                                    "session tainted — later calls will be scrutinised")
         elif decision == Decision.HUMAN_APPROVAL_REQUIRED:
-            approval = self.approvals.create(event_id=event.event_id, request=req, redacted_params=redacted,
-                                             risk_score=explanation.final_score, reasons=reasons)
+            approval = self.approvals.create(
+                event_id=event.event_id, request=req, redacted_params=redacted,
+                risk_score=explanation.final_score, reasons=reasons, policy=self.policy,
+                scores=event.scores)
             event.approval_id = approval.approval_id
+            metrics.record_security("approval_requested")
             reasons.append(f"Held for human approval (id {approval.approval_id}, "
                            f"expires in {int(self.approvals.ttl)}s)")
         else:
             reasons.append("Blocked: tool was not executed")
 
-        # Record behaviour (blocked attempts count too) and decay the taint signal.
+        # Record behaviour (blocked attempts count too) and update the taint signal, atomically.
         current = ctx.prior["behavioral_anomaly"].details.get("current_entry")
-        session.history.append(HistoryEntry(**current) if current else HistoryEntry(
-            tool=req.tool, category=ctx.tool_spec.category if ctx.tool_spec else "unknown"))
-        session.history = session.history[-50:]
-        session.injection_taint *= self.policy.session["taint_decay"]
+        entry = HistoryEntry(**current) if current else HistoryEntry(
+            tool=req.tool, category=ctx.tool_spec.category if ctx.tool_spec else "unknown")
         inj = scores["prompt_injection"].score
-        if inj >= self.policy.session["taint_threshold"]:
-            session.injection_taint = max(session.injection_taint, inj * self.policy.session["taint_decay"])
+        sess = self.policy.session
+
+        def update(state: SessionState) -> None:
+            # Same order as the original in-process implementation: the output taint of this call is
+            # applied first and then decays together with the rest of the signal.
+            if scan and scan["tainted"]:
+                state.injection_taint = max(state.injection_taint, scan["score"])
+            state.history.append(entry)
+            state.history = state.history[-50:]
+            state.injection_taint *= sess["taint_decay"]
+            if inj >= sess["taint_threshold"]:
+                state.injection_taint = max(state.injection_taint, inj * sess["taint_decay"])
+
+        self.state.update_session(key, update)
 
         event.latency_ms = round((time.perf_counter() - t0) * 1000, 3)
         self.store.add(event)
         analyzer_latency = {d: s.latency_ms for d, s in scores.items()}
+        model_latency = scores["prompt_injection"].latency_ms + scores["behavioral_anomaly"].latency_ms
         metrics.record_call(req.agent_id, req.tool, decision.value, explanation.final_score,
-                            event.latency_ms, analyzer_latency, event.executed)
+                            event.latency_ms, analyzer_latency, event.executed,
+                            overrides=explanation.overrides,
+                            model_latency_ms=model_latency if self.settings.detection_mode == "ml" else None)
         for k, v in span_attributes_for_scores(event.scores).items():
             span.set_attribute(k, v)
         span.set_attribute("risk.composite", explanation.final_score)
         span.set_attribute("gateway.decision", decision.value)
         span.set_attribute("gateway.latency_ms", event.latency_ms)
-        span.set_attribute("model.latency_ms", scores["prompt_injection"].latency_ms
-                           + scores["behavioral_anomaly"].latency_ms)
+        span.set_attribute("model.latency_ms", model_latency)
+        span.set_attribute("policy.version", self.policy.policy_version)
         level = audit_logger.info if decision in (Decision.ALLOW, Decision.ALLOW_AND_LOG) else audit_logger.warning
         if decision != Decision.ALLOW or self.settings.log_level == "DEBUG":
             level("tool call decision", extra={"event": {
                 "event_id": event.event_id, "request_id": event.request_id, "agent_id": event.agent_id,
                 "tool": event.tool, "scores": event.scores, "composite": event.composite_score,
-                "decision": decision.value, "latency_ms": event.latency_ms, "parameters": redacted}})
+                "decision": decision.value, "latency_ms": event.latency_ms, "parameters": redacted,
+                "policy_version": event.policy_version}})
 
         return GatewayResponse(
             decision=decision, risk_score=explanation.final_score, event_id=event.event_id,
@@ -312,36 +403,131 @@ class SecurityGateway:
                 return None, str(exc)
 
     # ------------------------------------------------------------ approvals
+    def _replay(self, rec: ApprovalRecord, principal: str | None, action: str) -> ApprovalError:
+        metrics.record_security("approval_replay_attempt")
+        self.store.audit("approval_replay_attempt", principal=principal, event_id=rec.event_id,
+                         approval_id=rec.approval_id, attempted=action, current_status=rec.status.value)
+        if rec.status == ApprovalStatus.EXPIRED:
+            return ApprovalError(f"approval '{rec.approval_id}' expired at {rec.expires_at:.0f}", 410, "expired")
+        return ApprovalError(f"approval '{rec.approval_id}' already {rec.status.value}", 409, "replay")
+
+    async def _revalidate(self, rec: ApprovalRecord, raw: ToolCallRequest | None,
+                          expected_hash: str | None) -> tuple[str | None, dict[str, Any]]:
+        """Checks that must all pass before an approved call may execute.
+
+        Returns (failure_reason or None, revalidation details). Order: integrity of the held request,
+        identity binding, policy binding, then a full re-analysis under the current policy and the
+        session's current state — the approval authorises *this* request, never a bypass of the gateway.
+        """
+        info: dict[str, Any] = {"policy_version_at_hold": rec.policy_version,
+                                "policy_version_now": self.policy.policy_version}
+        if raw is None:
+            return "original request unavailable or undecryptable (fail closed)", info
+        if not self.approvals.verify_hash(raw, rec.request_hash):
+            return "request integrity check failed: held request does not match its approval record", info
+        if expected_hash is not None and expected_hash != rec.request_hash:
+            return "approval does not belong to the request the reviewer inspected (request_hash mismatch)", info
+        if (raw.agent_id != rec.agent_id or raw.tool != rec.tool
+                or raw.context.session_id != rec.session_id or raw.request_id != rec.request_id):
+            return "identity binding failed: agent, tool, session or request id differs from the record", info
+        if raw.tool not in self.policy.tools:
+            return f"tool '{raw.tool}' is no longer registered", info
+        manifest = self.policy.agents.get(raw.agent_id or "")
+        if manifest is None:
+            return f"agent '{raw.agent_id}' is no longer registered", info
+        if raw.tool not in manifest.allowed_tools:
+            return f"tool '{raw.tool}' is no longer in agent '{raw.agent_id}' manifest", info
+        policy_changed = rec.policy_hash != self.policy.policy_hash
+        info["policy_changed"] = policy_changed
+        if policy_changed and self.policy.approvals.get("on_policy_change", "reject") == "reject":
+            return "policy changed since the call was held (on_policy_change=reject)", info
+
+        session = self.state.get_session(self._session_key(raw))
+        _, scores, explanation = await self._analyze(raw, session)
+        info.update({"decision": explanation.decision.value, "risk_score": explanation.final_score,
+                     "overrides": explanation.overrides,
+                     "scores": {d: round(s.score, 4) for d, s in scores.items()}})
+        if explanation.decision == Decision.BLOCK:
+            return f"re-analysis now scores {explanation.final_score:.2f} (BLOCK)", info
+        return None, info
+
     async def resolve_approval(self, approval_id: str, approve: bool, reviewer: str | None = None,
-                               note: str | None = None) -> ApprovalRequest:
-        """Approve (and execute) or deny a held call. Raises ApprovalError on 404/409/410."""
-        item, raw = self.approvals.resolve(approval_id, approve, reviewer, note)
-        event = self.store.get(item.event_id)
-        scan: dict[str, Any] | None = None
-        if raw is not None:
-            result, err = await self._execute(raw)
-            item.tool_result, item.tool_error = result, err
-            if err is None:
-                # Approved output is untrusted too: scan it and taint the originating session.
-                async with self._lock:
-                    session = self.sessions.setdefault(self._session_key(raw), SessionState())
-                    scan = self._scan_tool_output(result, session)
-            if event:
-                event.executed = err is None
-                event.tool_error = err
-        if event:
-            if scan and scan["tainted"]:
-                event.explanation.reasons.append(
-                    f"Approved tool output contains possible prompt injection ({scan['score']:.2f}); "
-                    "session tainted")
-            event.explanation.reasons.append(
-                f"Human reviewer {'approved' if approve else 'denied'} the call"
-                + (f" ({reviewer})" if reviewer else ""))
-            self.store.update_body(event)
+                               note: str | None = None, expected_request_hash: str | None = None
+                               ) -> ApprovalRecord:
+        """Approve (revalidate, then execute) or deny a held call.
+
+        ``reviewer`` must be the *authenticated* principal (the API never passes a client-supplied
+        name). Raises ApprovalError: 404 missing, 409 already resolved / replay / revalidation failed,
+        410 expired.
+        """
+        now = time.time()
+        rec = self.state.get_approval(approval_id)
+        if rec is None:
+            raise ApprovalError(f"approval '{approval_id}' not found", 404, "not_found")
+        if rec.status == ApprovalStatus.PENDING and now >= rec.expires_at:
+            self.approvals.expire_due(now)
+            rec = self.state.get_approval(approval_id) or rec
+        if rec.status != ApprovalStatus.PENDING:
+            raise self._replay(rec, reviewer, "approve" if approve else "deny")
+
+        if not approve:
+            if not self.approvals.transition(approval_id, ApprovalStatus.DENIED, now=now, decided_by=reviewer,
+                                             note=note, resolution="denied"):
+                raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "deny")
+            metrics.record_security("approval_denied")
+            self.store.audit("approval_denied", principal=reviewer, event_id=rec.event_id,
+                             approval_id=approval_id, tool=rec.tool, agent_id=rec.agent_id)
+            self.store.annotate(rec.event_id, "approval_denied",
+                                {"reason": "Human reviewer denied the call" + (f" ({reviewer})" if reviewer else "")})
+            return self.state.get_approval(approval_id) or rec
+
+        raw = self.approvals.load_request(approval_id)
+        failure, info = await self._revalidate(rec, raw, expected_request_hash)
+        if failure:
+            ok = self.approvals.transition(approval_id, ApprovalStatus.DENIED, now=now, decided_by=reviewer,
+                                           note=note, resolution=f"revalidation_failed: {failure}",
+                                           extra={"revalidation": info})
+            if not ok:
+                raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "approve")
+            metrics.record_security("approval_revalidation_failed")
+            self.store.audit("approval_revalidation_failed", principal=reviewer, event_id=rec.event_id,
+                             approval_id=approval_id, reason=failure,
+                             policy_version_now=self.policy.policy_version)
+            self.store.annotate(rec.event_id, "approval_revalidation_failed",
+                                {"reason": f"Approval rejected on revalidation: {failure}; tool was not executed"})
+            raise ApprovalError(f"approval '{approval_id}' failed revalidation: {failure}", 409,
+                                "revalidation_failed")
+
+        # Exactly one caller can win this compare-and-set, across threads and replicas.
+        if not self.approvals.transition(approval_id, ApprovalStatus.APPROVED, now=time.time(),
+                                         decided_by=reviewer, note=note, resolution="approved",
+                                         extra={"revalidation": info}):
+            raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "approve")
+        metrics.record_security("approval_approved")
+
+        assert raw is not None   # guaranteed by _revalidate
+        result, err = await self._execute(raw)
+        scan = self._scan_tool_output(result) if err is None else None
+        if scan and scan["tainted"]:
+            # Approved output is untrusted too: taint the originating session.
+            self.state.update_session(self._session_key(raw), lambda s: setattr(
+                s, "injection_taint", max(s.injection_taint, scan["score"])))
+        self.approvals.record_result(approval_id, executed=err is None, tool_result=result, tool_error=err)
+        self.store.audit("approval_approved", principal=reviewer, event_id=rec.event_id, approval_id=approval_id,
+                         tool=rec.tool, agent_id=rec.agent_id, executed=err is None,
+                         revalidated_score=info.get("risk_score"), policy_version=self.policy.policy_version)
+        reason = "Human reviewer approved the call" + (f" ({reviewer})" if reviewer else "") + \
+                 f"; revalidated at {info.get('risk_score', 0):.2f} and executed"
+        self.store.annotate(rec.event_id, "approval_approved", {"executed": err is None, "tool_error": err,
+                                                                 "reason": reason})
+        if scan and scan["tainted"]:
+            self.store.annotate(rec.event_id, "output_taint", {
+                "reason": f"Approved tool output contains possible prompt injection ({scan['score']:.2f}); "
+                          "session tainted"})
         audit_logger.warning("approval resolved", extra={"event": {
-            "approval_id": approval_id, "status": item.status.value, "reviewer": reviewer}})
-        return item
+            "approval_id": approval_id, "status": "APPROVED", "reviewer": reviewer, "executed": err is None}})
+        return self.state.get_approval(approval_id) or rec
 
     def reset_sessions(self) -> None:
-        self.sessions.clear()
-        self._recent.clear()
+        self.state.clear()
+        self._session_locks.clear()
