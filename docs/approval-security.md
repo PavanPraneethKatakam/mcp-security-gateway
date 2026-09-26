@@ -105,5 +105,5 @@ called. The suite was mutation-checked: disabling the HMAC comparison or the CAS
 - **LIMITATION** — an operator can still approve a genuinely dangerous but non-BLOCK call; the human
   is the control for that band. Operators are authenticated and every decision is attributable.
 - **LIMITATION** — the in-memory backend is single-process; production refuses it and requires
-  `GATEWAY_STATE_BACKEND=sqlite`. SQLite shares state between processes on one host / shared volume;
-  a network store (e.g. Redis) is future work (see docs/deployment.md).
+  `GATEWAY_STATE_BACKEND=sqlite` (processes on one host / shared volume) or `redis` (several hosts;
+  the transition is a `WATCH`/`MULTI` compare-and-set, tested with two replicas racing on one approval).

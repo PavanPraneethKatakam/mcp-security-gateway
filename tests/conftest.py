@@ -22,7 +22,9 @@ from app.mcp.tools import get_sandbox, reset_sandbox  # noqa: E402
 from app.security.base import SessionState  # noqa: E402
 
 SETTINGS = get_settings()
-INJECTION_MODEL_PRESENT = (SETTINGS.injection_model_path / "config.json").exists()
+# The weights decide: config/tokenizer files are committed, the weights are not (fresh clones, CI).
+INJECTION_MODEL_PRESENT = any((SETTINGS.injection_model_path / f).exists()
+                              for f in ("model.safetensors", "pytorch_model.bin"))
 ANOMALY_MODEL_PRESENT = SETTINGS.anomaly_model_file.exists()
 
 

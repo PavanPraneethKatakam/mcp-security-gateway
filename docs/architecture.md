@@ -132,7 +132,7 @@ Two additional entry points exist for the same pipeline:
 7. **Duplicate claim** (atomic, in the `StateStore`; see §3.2).
 8. **Serialisation.** `handle` acquires a **per-session** `asyncio.Lock` (calls in one session are
    ordered; different sessions run concurrently). Session updates at the end of the call are atomic
-   read-modify-writes in the `StateStore` (shared SQLite backend across processes in production).
+   read-modify-writes in the `StateStore` (shared SQLite backend on one host, or Redis across hosts, in production).
 9. **Session lookup.** `_session_key(req)` = `req.context.session_id` if set, otherwise
    `f"agent:{req.agent_id or 'anonymous'}"`. A snapshot of the `SessionState` (history +
    `injection_taint`) is read from the state store.
@@ -185,7 +185,7 @@ Two additional entry points exist for the same pipeline:
 ### 3.2 Duplicate request handling
 
 `StateStore.claim_request` atomically claims `request_id` over a rolling window (shared across
-replicas with the SQLite backend):
+replicas with the SQLite or Redis backend; Redis uses `SET NX PX`):
 
 * Entries older than `policy.limits["duplicate_window_seconds"]` (300) are purged on each claim.
 * A duplicate that arrives while the original is still in flight gets `BLOCK` ("duplicate
@@ -808,8 +808,9 @@ build_gateway(settings=None, policy=None, events_db=None, detection_mode=None)
    seam for a different durable backend. Tables are append-only (triggers) and hash-chained.
 8. **Control plane.** Implemented in the 2026-09 hardening pass (see §13 and
    `docs/security-model.md`): API-key authentication, roles, per-principal rate limits, body limits,
-   strict policy validation, shared `StateStore`. Still external: TLS termination, SSO for the web
-   console in production, and a network state backend (Redis) for multi-host deployments.
+   strict policy validation, shared `StateStore` (SQLite on one host, Redis across hosts). TLS
+   termination and console authentication are provided by the reverse proxy in `deploy/production/`
+   (Caddy); SSO remains external.
 
 ---
 
@@ -818,7 +819,7 @@ build_gateway(settings=None, policy=None, events_db=None, detection_mode=None)
 | Component | File | Role |
 |---|---|---|
 | `PolicySchema`, `PolicyError`, `policy_hash` / `policy_version` | `app/config.py` | strict fail-closed validation of the policy; version recorded on events/approvals |
-| `StateStore` (`InMemoryStateStore`, `SQLiteStateStore`) | `app/gateway/state.py` | sessions, approvals (+ encrypted raw requests), duplicate claims, rate-limit buckets; atomic operations |
+| `StateStore` (`InMemoryStateStore`, `SQLiteStateStore`, `RedisStateStore`) | `app/gateway/state.py` | sessions, approvals (+ encrypted raw requests), duplicate claims, rate-limit buckets; atomic operations |
 | `ApprovalManager`, `ApprovalRecord` | `app/gateway/approval.py`, `app/mcp/schemas.py` | HMAC-bound immutable records, CAS lifecycle |
 | `SecurityGateway.resolve_approval` / `_revalidate` | `app/gateway/gateway.py` | the only execution path for held calls |
 | `Authenticator`, roles, `require(...)` | `app/api/auth.py`, `app/main.py` | API keys (SHA-256 digests), role checks, agent binding, dev/prod modes |

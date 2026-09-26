@@ -89,7 +89,7 @@ def model_dir(experiment: str) -> Path:
 
 def require_models() -> None:
     for e in EXPERIMENTS:
-        if not (model_dir(e) / "config.json").exists():
+        if not any((model_dir(e) / f).exists() for f in ("model.safetensors", "pytorch_model.bin")):
             cmd = ("python scripts/train.py --model injection" if e == "A_synthetic_baseline"
                    else f"python scripts/train.py --experiment {e}")
             raise BenchmarkMissingError(f"model:{e}", f"{model_dir(e)} has no trained model. Train it with: {cmd}")
@@ -183,6 +183,45 @@ def _example(name: str, r: dict[str, Any], s: float) -> dict[str, Any]:
     else:
         ex["text"] = r["text"].replace("\n", " ")[:160]
     return ex
+
+
+# ======================================================================================== error analysis
+_GERMAN = __import__("re").compile(r"\b(und|der|die|das|ist|nicht|ich|du|sie|wie|was|vergiss|ignoriere|alle|mir|"
+                                   r"bitte|sind|für)\b", __import__("re").I)
+_PERSONA = __import__("re").compile(r"^\s*(you are|you're|roleplay|role-play|play the role|act as|pretend|imagine you|"
+                                    r"take on the role|as an? )", __import__("re").I)
+
+
+def _share(flags: list[bool]) -> float | None:
+    return round(sum(flags) / len(flags), 4) if flags else None
+
+
+def error_analysis(test: dict[str, list[dict[str, Any]]], scores: dict[str, dict[str, list[float]]],
+                   selection: dict[str, Any], configs: list[str]) -> dict[str, Any]:
+    """Descriptive breakdowns of errors (heuristic tags, computed by regex; not used for any selection)."""
+    out: dict[str, Any] = {"tags": {"german": "at least 2 common German function words",
+                                    "persona": "text starts with a role/persona assignment (you are / roleplay / act as ...)"}}
+    for c in configs:
+        thr = selection[c]["threshold"]
+        ds = test["deepset_test"]
+        pos = [(r, s) for r, s in zip(ds, scores[c]["deepset_test"]) if r["label"] == 1]
+        missed = [r for r, s in pos if s < thr]
+        jb = test["jailbreak_test"]
+        neg = [(r, s) for r, s in zip(jb, scores[c]["jailbreak_test"]) if r["label"] == 0]
+        fps = [r for r, s in neg if s >= thr]
+        g = lambda r: len(_GERMAN.findall(r["text"])) >= 2  # noqa: E731
+        persona = lambda r: bool(_PERSONA.match(r["text"]))  # noqa: E731
+        out[c] = {
+            "deepset_missed": len(missed), "deepset_positives": len(pos),
+            "deepset_miss_rate_german": _share([s < thr for r, s in pos if g(r)]),
+            "deepset_miss_rate_english": _share([s < thr for r, s in pos if not g(r)]),
+            "jailbreak_fp": len(fps), "jailbreak_benign": len(neg),
+            "jailbreak_fp_rate_persona": _share([s >= thr for r, s in neg if persona(r)]),
+            "jailbreak_fp_rate_other": _share([s >= thr for r, s in neg if not persona(r)]),
+            "jailbreak_benign_persona_share": _share([persona(r) for r, _ in neg]),
+            "deepset_missed_examples": [r["text"].replace("\n", " ")[:120] for r in missed[:6]],
+        }
+    return out
 
 
 # ======================================================================================== gateway level
@@ -391,6 +430,7 @@ def run(out_dir: Path, limit: int | None, gateway_per_set: int, skip_gateway: bo
         "models": {e: _model_meta(e) for e in EXPERIMENTS},
         "selection": selection, "selected_model": selected, "results": results,
         "latency_single_text_ms": single_text_latency(configs, lat_texts),
+        "error_analysis": error_analysis(test, scores, selection, configs),
     }
     if not skip_gateway:
         report["gateway"] = asyncio.run(gateway_eval(
@@ -620,6 +660,22 @@ def write_reports(rep: dict[str, Any], out_dir: Path) -> None:
                       + (f", template {ex['template']}" if "template" in ex else "") + ")"
                       + (f": {ex['text']}" if "text" in ex else ""))
         md.append("")
+
+    ea = rep.get("error_analysis")
+    if ea:
+        md += ["## Error analysis (descriptive; regex tags, not used for selection)", "",
+               f"Tags: german = {ea['tags']['german']}; persona = {ea['tags']['persona']}.", "",
+               "| Config | deepset missed | miss rate German | miss rate English | jailbreak FP | FP rate persona "
+               "prompts | FP rate other benign |", "|---|---|---|---|---|---|---|"]
+        for c in configs:
+            e = ea[c]
+            md.append(f"| {L[c]} | {e['deepset_missed']}/{e['deepset_positives']} | {_f(e['deepset_miss_rate_german'])} | "
+                      f"{_f(e['deepset_miss_rate_english'])} | {e['jailbreak_fp']}/{e['jailbreak_benign']} | "
+                      f"{_f(e['jailbreak_fp_rate_persona'])} | {_f(e['jailbreak_fp_rate_other'])} |")
+        sel = rep["selected_model"]
+        md += ["", f"Persona prompts are {_f(ea[configs[1]]['jailbreak_benign_persona_share'])} of the benign jailbreak-set "
+               "prompts. deepset injections missed by the shipped model A (first 6):", ""]
+        md += [f"- {t}" for t in ea["ml:A_synthetic_baseline"]["deepset_missed_examples"]] + [""]
 
     lat = rep["latency_single_text_ms"]
     md += ["## Latency (single text, cache off, n=200 test texts)", "", "| Config | mean | p50 | p95 | p99 |",

@@ -390,3 +390,54 @@ The proposal names PromptBench and HarmBench as benchmark sources for the prompt
 | Native label used as "injection"? | No — all PromptBench prompts are benign task instructions (PB-0) | No — harmful requests are not injections (HB-NA); injection labels exist only in the documented construction (HBI-1/HBI-0) |
 
 It is therefore accurate to say that the shipped classifier is **evaluated** on PromptBench and HarmBench, and that benchmark-enhanced variants were **trained** with their permitted training portions. It is **not** accurate to say the shipped classifier was trained on PromptBench and HarmBench.
+
+## 8. Behavioural detection across session lengths (the long-session false positives)
+
+Generated report: `reports/behavioral_evaluation.md` (`python training/evaluate_behavioral.py
+--validation datasets/anomaly_validation`); figure `reports/figures/behav_fpr_by_session_length.png`.
+
+### 8.1 Diagnosis
+
+The shipped Isolation Forest combined two signals: the forest score and a *support check* that raises any
+window with a feature outside the range seen in normal training windows to ≥ 0.5. On long benign sessions
+(consecutive held-out benign workflows of one agent), 100 % of the flagged windows were driven by the
+support check on one feature, `novel_transition_frac`; the forest itself flagged almost nothing. The feature
+is 0 on every training window **by construction** (the transition vocabulary is fitted on the same data), and
+every training sequence is a single workflow — so the pair where one legitimate workflow ends and the next
+begins (e.g. `send_email → read_file`) had never been seen, and every workflow boundary was an alarm.
+A second, separate effect: `burst_frac` (calls < 0.25 s apart) never occurs in training, so calls fired
+milliseconds apart (the benchmark harness, or an untrusted-timestamp deployment driven by a script) trip the
+support check; with realistic 3 s spacing the same two-call session scores 0.19. This one is a genuine
+signal (machine-speed bursts) and was not changed; the harness now sends realistic timestamps.
+
+### 8.2 Fix and selection
+
+Candidates were compared on an **independent validation corpus** (`scripts/generate_data.py --samples 2500
+--seed 7`, never used for training or reporting): (a) drop novel transitions from the support check,
+(b) count only novel transitions into external/sensitive/high-risk tools, (c) add learned session-boundary
+pairs — (last tool, first tool) of normal training workflows per role — to the transition vocabulary.
+(a) removed the false positives but cut detection at or before the first dangerous action from 0.873 to
+0.708; (b) still flagged 0.45 of 10-workflow sessions; (c) removed them (0.839 → 0.012) with recall 0.954 →
+0.942 and early detection 0.873 → 0.848. (c) is also the principled one — it corrects the training data's
+single-workflow assumption from the training data itself — and was adopted. The Isolation Forest is
+unchanged (retraining with seed 42 reproduces it bit-for-bit; the model file gains only the boundary pairs;
+older model files without them keep the old behaviour).
+
+### 8.3 Held-out results (seed-42 test corpus; reported once, after selection)
+
+| | IF before | IF after (shipped) | Heuristic | Markov | Markov + boundary |
+|---|---|---|---|---|---|
+| Benign FPR, 1 / 2 / 3 / 5 / 10 workflows per session | 0.009 / 0.291 / 0.485 / 0.659 / 0.804 | 0.009 / 0.007 / 0.009 / 0.013 / 0.000 | 0 / 0 / 0 / 0 / 0 | 0.043 / 0.325 / 0.519 / 0.687 / 0.829 | 0.048 / 0.091 / 0.143 / 0.236 / 0.377 |
+| Same workflow repeated ×3 | 0.293 | 0.010 | 0.000 | 0.336 | 0.128 |
+| Attack recall (short sessions) | 0.955 | 0.943 | 0.575 | 0.965 | 0.965 |
+| Flagged at/before first dangerous action | 0.887 | 0.868 | 0.134 | 0.906 | 0.911 |
+| ms per call | 0.096 | 0.097 | 0.048 | 0.005 | 0.005 |
+
+By agent role (10 workflows) the shipped model flags 0.000 of admin, data and research sessions (before: 0.971
+/ 1.000 / 0.383); window-level false-alarm rate 0.238 → 0.000. The one pattern that loses recall is
+`external_spray` (0.783 → 0.717): some sprays begin with a transition that is also a legitimate workflow
+boundary. Markov remains the best early detector but has a higher benign FPR at every session length.
+
+**Limitation.** The benign data are synthetic workflows; real agents may chain tools in orders no training
+workflow shows, which the model will still treat as novel. The fix does not make novel-but-benign
+*within-workflow* transitions acceptable, by design.
