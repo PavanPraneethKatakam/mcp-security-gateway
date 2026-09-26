@@ -16,6 +16,9 @@ app/models/anomaly_model/*.joblib
 
 # Runtime state (recreated by scripts/setup.py / POST /admin/reset)
 data/*.db
+data/*.db-*
+*.db-wal
+*.db-shm
 data/sandbox/app.db
 data/sandbox/exports/
 data/sandbox/*.jsonl
