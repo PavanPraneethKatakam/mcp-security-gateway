@@ -1,5 +1,5 @@
-# NOTE: this image has NOT been built/tested in the development environment (Docker was not
-# available there). The local workflow (uvicorn) is the primary, tested path. See docs/deployment.md.
+# Built and tested with Docker Engine 29 (Colima). The local workflow (uvicorn) remains the primary
+# development path. See docs/deployment.md, section 4.
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
