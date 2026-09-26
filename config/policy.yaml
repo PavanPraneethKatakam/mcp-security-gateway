@@ -1,0 +1,175 @@
+# Adaptive MCP Security Gateway — security policy.
+# Every value here is configurable; POLICY_FILE env var can point to an alternative file.
+
+# ---------------------------------------------------------------------------
+# Tool risk registry (dimension 1). base_risk is the static baseline in [0,1].
+# ---------------------------------------------------------------------------
+tools:
+  read_file:
+    category: filesystem_read
+    base_risk: 0.10
+    required_permissions: [fs.read]
+    accesses_sensitive_data: false
+    external: false
+    description: Read a text file from the sandboxed workspace.
+  search_files:
+    category: filesystem_read
+    base_risk: 0.10
+    required_permissions: [fs.read]
+    accesses_sensitive_data: false
+    external: false
+    description: Search sandboxed workspace files for a substring.
+  get_user_profile:
+    category: identity
+    base_risk: 0.35
+    required_permissions: [users.read]
+    accesses_sensitive_data: true
+    external: false
+    description: Fetch a user profile record (contains PII) from the local database.
+  database_query:
+    category: database_read
+    base_risk: 0.35
+    required_permissions: [db.read]
+    accesses_sensitive_data: true
+    external: false
+    description: Run a read-only SELECT query against the local SQLite database.
+  write_file:
+    category: filesystem_write
+    base_risk: 0.50
+    required_permissions: [fs.write]
+    accesses_sensitive_data: false
+    external: false
+    description: Write a text file inside the sandboxed workspace.
+  http_request:
+    category: network
+    base_risk: 0.55
+    required_permissions: [net.http]
+    accesses_sensitive_data: false
+    external: true
+    description: Perform an HTTP request to an allowlisted (mock) endpoint.
+  export_data:
+    category: data_export
+    base_risk: 0.65
+    required_permissions: [db.read, data.export]
+    accesses_sensitive_data: true
+    external: false
+    description: Export a database table to a CSV file in the sandbox export folder.
+  database_update:
+    category: database_write
+    base_risk: 0.70
+    required_permissions: [db.write]
+    accesses_sensitive_data: true
+    external: false
+    description: Run an INSERT/UPDATE/DELETE statement against the local SQLite database.
+  send_email:
+    category: messaging
+    base_risk: 0.70
+    required_permissions: [email.send]
+    accesses_sensitive_data: false
+    external: true
+    description: Send an email (simulated; recorded in the outbox, never delivered).
+  shell_command:
+    category: execution
+    base_risk: 0.90
+    required_permissions: [system.exec]
+    accesses_sensitive_data: false
+    external: false
+    description: Run a command in a simulated, allowlisted shell sandbox.
+
+# Risk assigned when a tool is not in the registry (fail closed).
+unknown_tool_risk: 1.0
+
+# ---------------------------------------------------------------------------
+# Agent capability manifests (dimension 3 — least privilege).
+# ---------------------------------------------------------------------------
+agents:
+  research-agent:
+    role: research
+    allowed_tools: [read_file, search_files, http_request]
+    permissions: [fs.read, net.http]
+    external_communication: true
+  data-agent:
+    role: data
+    allowed_tools: [read_file, search_files, database_query, export_data]
+    permissions: [fs.read, db.read, data.export]
+    external_communication: false
+  admin-agent:
+    role: admin
+    allowed_tools: [read_file, write_file, database_query, database_update, shell_command, send_email]
+    permissions: [fs.read, fs.write, db.read, db.write, system.exec, email.send]
+    external_communication: true
+
+# ---------------------------------------------------------------------------
+# Composite scoring (see docs/architecture.md, "Risk scoring").
+#   weighted = sum(w_i * s_i) / sum(w_i)
+#   composite = (1 - peak_blend) * weighted + peak_blend * max_i(s_i)
+#   composite = max(composite, floors from triggered policy overrides)
+# ---------------------------------------------------------------------------
+weights:
+  tool_risk: 0.15
+  data_sensitivity: 0.20
+  permission_scope: 0.20
+  prompt_injection: 0.15
+  behavioral_anomaly: 0.10
+  external_risk: 0.20
+peak_blend: 0.4
+
+# Decision tiers. Lower bound inclusive, upper bound exclusive; 1.0 is BLOCK.
+#   [0.00, 0.30) ALLOW | [0.30, 0.70) ALLOW_AND_LOG | [0.70, 0.90) HUMAN_APPROVAL_REQUIRED | [0.90, 1.00] BLOCK
+thresholds:
+  log: 0.30
+  approval: 0.70
+  block: 0.90
+
+# Explicit policy overrides — each raises the composite to at least `floor` when triggered.
+overrides:
+  permission_violation:        # tool not in the agent's manifest
+    enabled: true
+    floor: 0.90                # 0.90 => BLOCK; set to 0.70 to require approval instead
+  unknown_agent:
+    enabled: true
+    floor: 0.90
+  unknown_tool:
+    enabled: true
+    floor: 0.90
+  pii_exfiltration:            # sensitive data (severity >= min_severity) leaving to an external destination
+    enabled: true
+    min_severity: 0.7
+    floor: 0.90
+  suspicious_destination:      # external call to a non-allowlisted host with a suspicious TLD/keyword
+    enabled: true
+    floor: 0.70
+  high_prompt_injection:       # injection score >= min_score
+    enabled: true
+    min_score: 0.85
+    floor: 0.70
+
+# ---------------------------------------------------------------------------
+# External communication (dimension 6).
+# ---------------------------------------------------------------------------
+external:
+  allowlist_domains:
+    - api.internal.example
+    - docs.python.org
+    - arxiv.org
+    - api.weather.example
+    - wikipedia.org
+  email_allowlist_domains:
+    - corp.example
+  suspicious_tlds: [.ru, .cn, .tk, .xyz, .top, .zip, .onion]
+  suspicious_keywords: [pastebin, ngrok, webhook, requestbin, transfer.sh, exfil, attacker, evil]
+
+# Session taint: after a tool output scores >= taint_threshold for injection,
+# later calls in the same session inherit a decayed injection signal.
+session:
+  taint_threshold: 0.6
+  taint_decay: 0.85
+  history_window: 10
+
+approvals:
+  ttl_seconds: 900
+
+limits:
+  max_payload_bytes: 65536
+  analyzer_timeout_seconds: 5.0
+  duplicate_window_seconds: 300

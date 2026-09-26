@@ -1,0 +1,29 @@
+services:
+  gateway:
+    build: .
+    image: mcp-security-gateway
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      GATEWAY_DETECTION_MODE: ${GATEWAY_DETECTION_MODE:-ml}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app/models:/app/app/models      # trained models from the host, if any
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  dashboard:
+    image: mcp-security-gateway
+    depends_on:
+      gateway:
+        condition: service_healthy
+    environment:
+      GATEWAY_API_URL: http://gateway:8000
+    ports:
+      - "8501:8501"
+    command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]

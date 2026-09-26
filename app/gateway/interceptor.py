@@ -1,0 +1,52 @@
+"""Agent-side interception: the only way agents reach MCP tools.
+
+``GatewayToolClient`` wraps a tool call into a ``ToolCallRequest`` and submits it either to an
+in-process ``SecurityGateway`` or to the FastAPI service (``POST /tool-call``). Agents never hold
+a reference to the tool implementations.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any
+
+import httpx
+
+from app.gateway.gateway import SecurityGateway
+from app.mcp.schemas import GatewayResponse, ToolCallContext, ToolCallRequest
+
+
+class GatewayToolClient:
+    def __init__(self, agent_id: str, gateway: SecurityGateway | None = None, api_url: str | None = None,
+                 session_id: str | None = None, clock: "callable | None" = None) -> None:  # type: ignore[valid-type]
+        if gateway is None and api_url is None:
+            raise ValueError("either an in-process gateway or an api_url is required")
+        self.agent_id = agent_id
+        self.gateway = gateway
+        self.api_url = api_url.rstrip("/") if api_url else None
+        self.session_id = session_id or f"{agent_id}-{uuid.uuid4().hex[:8]}"
+        self.clock = clock or time.time
+        self.last_output: str | None = None
+
+    def build_request(self, tool: str, parameters: dict[str, Any], *, prior_tool_output: str | None = None,
+                      tool_description: str | None = None, user_task: str | None = None) -> ToolCallRequest:
+        return ToolCallRequest(
+            request_id=uuid.uuid4().hex, agent_id=self.agent_id, tool=tool, parameters=parameters,
+            context=ToolCallContext(session_id=self.session_id, user_task=user_task,
+                                    prior_tool_output=prior_tool_output, tool_description=tool_description,
+                                    timestamp=self.clock()),
+        )
+
+    async def call(self, tool: str, parameters: dict[str, Any], **context: Any) -> GatewayResponse:
+        req = self.build_request(tool, parameters, **context)
+        if self.gateway is not None:
+            resp = await self.gateway.handle(req)
+        else:
+            async with httpx.AsyncClient(timeout=60) as http:
+                r = await http.post(f"{self.api_url}/tool-call", json=req.model_dump(mode="json"))
+                r.raise_for_status()
+                resp = GatewayResponse.model_validate(r.json())
+        if resp.tool_result is not None:
+            self.last_output = resp.tool_result if isinstance(resp.tool_result, str) else str(resp.tool_result)
+        return resp

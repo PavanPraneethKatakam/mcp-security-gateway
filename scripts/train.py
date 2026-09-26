@@ -1,0 +1,66 @@
+"""Train the gateway's ML models.
+
+    python scripts/train.py --model injection   # DistilBERT prompt-injection classifier
+    python scripts/train.py --model anomaly     # Isolation Forest behavioural model
+    python scripts/train.py --model all
+
+Artifacts go to app/models/prompt_classifier/ and app/models/anomaly_model/ (git-ignored).
+Run scripts/generate_data.py first.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.config import get_settings  # noqa: E402
+
+
+def train_anomaly(args: argparse.Namespace) -> dict:
+    from training.train_anomaly_detector import train
+
+    s = get_settings()
+    return train(s.datasets_dir / "processed" / "normal_train.jsonl", s.anomaly_model_file,
+                 window=args.window, seed=args.seed, n_estimators=args.n_estimators)
+
+
+def train_injection(args: argparse.Namespace) -> dict:
+    from training.train_prompt_classifier import RAW_DATA_DIR, download_public_datasets, train
+
+    s = get_settings()
+    if args.download:
+        print(f"Downloaded public datasets: {download_public_datasets(RAW_DATA_DIR)}")
+    d = s.datasets_dir / "processed"
+    return train(d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
+                 s.injection_model_path, base_model=s.injection_base_model, epochs=args.epochs,
+                 max_length=args.max_length, seed=args.seed, max_train=args.max_train)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", choices=["injection", "anomaly", "all"], default="all")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--epochs", type=int, default=2, help="injection: fine-tuning epochs")
+    parser.add_argument("--max-length", type=int, default=256, help="injection: max tokens per text")
+    parser.add_argument("--max-train", type=int, default=None, help="injection: cap training texts (quick runs)")
+    parser.add_argument("--no-download", dest="download", action="store_false",
+                        help="injection: do not fetch the public deepset/prompt-injections dataset")
+    parser.add_argument("--window", type=int, default=10, help="anomaly: behavioural window length")
+    parser.add_argument("--n-estimators", type=int, default=200, help="anomaly: Isolation Forest trees")
+    args = parser.parse_args()
+
+    if args.model in ("anomaly", "all"):
+        train_anomaly(args)
+    if args.model in ("injection", "all"):
+        meta = train_injection(args)
+        test = meta.get("test_metrics") if isinstance(meta, dict) else None
+        if test:
+            print(f"Injection classifier test metrics: {test}")
+
+
+if __name__ == "__main__":
+    main()

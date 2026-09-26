@@ -1,0 +1,870 @@
+ADAPTIVE MCP SECURITY GATEWAY - PROJECT SUMMARY
+================================================
+
+1. ONE-PARAGRAPH PLAIN-ENGLISH EXPLANATION
+==========================================
+
+The Adaptive MCP Security Gateway is a graduate project that puts a policy enforcement
+point - think of it as a security guard for AI agents - between LLM agents and the
+sandboxed MCP tools they are allowed to use. An LLM agent can only act on the world
+through tools, and in this project the agent never holds a reference to a tool
+implementation: the only way it reaches a tool is by submitting a call that the gateway
+inspects, scores across six independent security dimensions, and then allows, logs, holds
+for a human, or blocks, always with an auditable explanation. Mediation is structural
+rather than optional (GatewayToolClient in app/gateway/interceptor.py is the only path
+agents use), the composite risk score is transparent and persisted with every event, and
+the defaults fail closed - malformed requests, oversized payloads, invalid identifiers,
+unknown agents or tools, permission violations, analyzer exceptions and analyzer timeouts
+all push towards BLOCK. It ships both as an in-process library (build_gateway) and as a
+FastAPI service on http://127.0.0.1:8000, and detection can run rule-only
+(GATEWAY_DETECTION_MODE=rules) or ML-enhanced (GATEWAY_DETECTION_MODE=ml), with an
+evaluation report that compares the two.
+
+2. THE PROBLEM IT SOLVES
+========================
+
+AI agents built on MCP-style tool access can be induced or instructed to call tools they
+should not call, with arguments they should not send, to destinations they should not
+reach. The dangerous cases are cross-cutting rather than single-signal:
+
+  - a prompt injection arriving through a tool output (indirect injection) or a poisoned
+    tool description, which then steers a later, superficially legitimate call;
+  - a least-privilege violation, where a research agent calls shell_command or a data
+    agent issues http_request;
+  - PII exfiltration, where sensitive data (SSN, credit card, person name) leaves to a
+    non-allowlisted or outright suspicious endpoint;
+  - behavioural drift, where a session stops doing what it was doing and starts
+    exporting, posting and emailing;
+  - unusual outbound communication, where a call reaches a host outside the allowlist or
+    with a suspicious TLD/keyword.
+
+A single rule, a single classifier or a single anomaly score catches only part of this.
+The project's problem is therefore to build one enforcement point that:
+
+  - evaluates several independent signals per call;
+  - combines them into a score a human can audit;
+  - fails closed when it cannot decide;
+  - routes genuinely ambiguous calls to a human instead of silently allowing or silently
+    blocking them.
+
+The evaluation report shows exactly where the rule baseline is sufficient and where it is
+not - for example, rule-only recall on prompt_injection is 0.000 while the ML-enhanced
+gateway reaches 1.000.
+
+3. HOW IT WORKS END TO END (REQUEST LIFECYCLE)
+==============================================
+
+The pipeline is:
+
+  agent tool call -> GatewayToolClient -> GATEWAY (FastAPI / in-process)
+    -> validate -> duplicate check -> SIX ANALYZERS -> RISK SCORER -> DECISION ENGINE
+    -> execute / hold / block -> audit
+    -> EVENT STORE + OTel spans + JSON logs + metrics
+
+  - The agent submits a tool call. Agents never touch tool implementations; the only way
+    they reach a tool is by submitting a call the gateway inspects.
+  - The gateway validates the request (identifiers, payload size) and performs a
+    duplicate check.
+  - Six analyzers run in the fixed order defined by ANALYZER_ORDER: tool_risk,
+    permission_scope, data_sensitivity, prompt_injection, behavioral_anomaly,
+    external_risk. They run in worker threads with a 5.0 s timeout; a timeout or exception
+    yields score 1.0 with method "error" (fail closed).
+  - The risk scorer combines the six dimensions with a weighted sum, a peak blend and
+    policy override floors.
+  - The decision engine maps the composite score to one of four tiers.
+  - ALLOW and ALLOW_AND_LOG execute immediately, through MCPToolExecutor to the sandboxed
+    MCP tool server. HUMAN_APPROVAL_REQUIRED holds the call in the approval queue (TTL
+    900 s) instead of executing it. BLOCK is not executed.
+  - The tool result is returned to the agent, and every decision writes a SecurityEvent to
+    audit_events.db together with OpenTelemetry spans, structured JSON logs and in-process
+    metrics.
+  - POST /evaluate is a dry run: it executes and stores nothing and does not learn.
+
+Fail-closed defaults apply throughout: malformed requests, oversized payloads, invalid
+identifiers, unknown agents or tools, permission violations, analyzer exceptions and
+analyzer timeouts all push towards BLOCK.
+
+4. ARCHITECTURE AND COMPONENTS
+==============================
+
+Mediation and the gateway
+-------------------------
+
+  - The gateway is the policy enforcement point between agents and MCP tools.
+  - GatewayToolClient (app/gateway/interceptor.py) is the only way agents reach MCP
+    tools; agents never hold a reference to a tool implementation.
+  - It ships both as an in-process library (build_gateway) and as a FastAPI service
+    (app/main.py, default http://127.0.0.1:8000).
+  - Everything security-relevant is configuration in config/policy.yaml: tool registry,
+    agent capability manifests, weights, thresholds, override floors, allowlists and
+    limits.
+
+The six analyzers
+-----------------
+
+Analyzers live in app/security/ and execute in the order fixed by ANALYZER_ORDER.
+Each returns a DimensionScore with the fields score, reasons, details, method and
+latency_ms, where method is one of "rules", "ml", "fallback" or "error".
+
+Analyzer            Method                  What it does
+tool_risk           rules                   Static baseline risk from the tool registry
+                                            (read_file 0.10 to shell_command 0.90);
+                                            unknown tools score 1.0 (fail closed).
+permission_scope    rules                   Least privilege: agent manifest vs. tool
+                                            registry. unknown_agent / unknown_tool /
+                                            tool_not_in_manifest -> 1.0,
+                                            missing_permissions -> 0.8, otherwise 0.0.
+data_sensitivity    detector-driven (DLP)   PII/sensitive-data detection in call
+                                            parameters and textual content; also supplies
+                                            redaction.
+prompt_injection    rules / ml / fallback   Scans tool_description (except
+                                            registry-identical descriptions), prior_tool_output
+                                            and textual parameters. Does NOT scan
+                                            context.user_task, by design.
+behavioral_anomaly  rules / ml / fallback   Session history window of 10 events; reports the
+                                            current call's history entry for session
+                                            bookkeeping.
+external_risk       rules                   Destination extraction (http_request URL host,
+                                            send_email recipient domains), allowlisting,
+                                            suspicious TLD/keyword detection, and noisy-OR
+                                            combination with DLP and injection signals.
+
+Risk scorer (app/gateway/risk_scorer.py)
+----------------------------------------
+
+  weighted  = sum over i of (w_i * s_i) / sum over i of w_i
+  peak      = max over i of s_i
+  composite = (1 - peak_blend) * weighted + peak_blend * peak
+  composite = max(composite, floor of every triggered policy override)
+  composite = round(min(1.0, max(0.0, composite)), 4)
+
+Weights and blend:
+
+Dimension            Weight
+tool_risk            0.15
+data_sensitivity     0.20
+permission_scope     0.20
+prompt_injection     0.15
+behavioral_anomaly   0.10
+external_risk        0.20
+peak_blend           0.4
+
+Policy override floors:
+
+Override                Floor   Extra condition
+unknown_agent           0.90    -
+unknown_tool            0.90    -
+permission_violation    0.90    -
+pii_exfiltration        0.90    requires min_severity 0.7
+suspicious_destination  0.70    -
+high_prompt_injection   0.70    requires min_score 0.85
+
+Decision engine (app/gateway/decision_engine.py)
+------------------------------------------------
+
+Four tiers. Boundary convention: each tier's lower bound is inclusive and its upper bound
+is exclusive; 1.0 belongs to BLOCK.
+
+Range            Decision
+[0.00, 0.30)     ALLOW
+[0.30, 0.70)     ALLOW_AND_LOG
+[0.70, 0.90)     HUMAN_APPROVAL_REQUIRED
+[0.90, 1.00]     BLOCK
+
+With the shipped thresholds, exactly 0.30 is ALLOW_AND_LOG, 0.70 is
+HUMAN_APPROVAL_REQUIRED and 0.90 is BLOCK. The decide function fails closed: None, NaN,
+a value below 0.0 or a value above 1.0 returns BLOCK. Only ALLOW and ALLOW_AND_LOG
+execute immediately.
+
+Approvals (app/gateway/approval.py)
+-----------------------------------
+
+  - HUMAN_APPROVAL_REQUIRED calls are held with a TTL of 900 s.
+  - The approval record exposes only redacted parameters; the raw request is kept in
+    process memory only and dropped on approve, deny or expire.
+  - Statuses: PENDING, APPROVED, DENIED, EXPIRED (lazy expiry).
+  - Approval re-executes the raw request; denial never executes it.
+
+MCP sandbox tools (app/mcp/server.py, app/mcp/client.py)
+--------------------------------------------------------
+
+Ten sandboxed tools: read_file, search_files, get_user_profile, database_query,
+write_file, http_request, export_data, database_update, send_email (simulated; recorded
+in the outbox, never delivered) and shell_command (simulated, allowlisted shell). The
+gateway executes them through MCPToolExecutor - it never calls tool functions directly.
+build_gateway_proxy_server exposes the same tools but routes every handler through the
+gateway.
+
+LangGraph agents (app/agents/)
+------------------------------
+
+A supervisor graph: START -> route -> research | data | admin -> END, with each agent
+running plan -> act -> observe -> (act | finish). Routing is keyword-based, with research
+as the default. Plans are deterministic and rule-based, so demos and tests are
+reproducible. Every call propagates user_task, prior_tool_output and tool_description.
+
+Telemetry and event store (app/telemetry/)
+------------------------------------------
+
+  - OpenTelemetry spans: gateway.tool_call root, six analyzer.<name> spans and
+    mcp.call_tool on executions.
+  - Structured JSON logs, where decision logs carry redacted parameters.
+  - In-process metrics. GET /metrics returns the snapshot plus events_stored,
+    pending_approvals and spans_recorded.
+  - Every decision writes a SecurityEvent to data/audit_events.db (SQLite event store,
+    app/gateway/store.py).
+
+5. THREAT MODEL SUMMARY
+=======================
+
+  - The gateway assumes an adversary who can influence what an agent reads (tool outputs,
+    fetched pages, tool descriptions) and can therefore attempt to redirect the agent's
+    next tool call.
+  - It does not trust tool outputs.
+  - It does not trust advertised tool descriptions unless they match the registry
+    (description pinning).
+  - It does not trust the agent's own capability claims - those come from
+    config/policy.yaml.
+  - In scope: prompt injection (direct and indirect), privilege escalation /
+    least-privilege violation, PII exfiltration to external destinations, anomalous
+    session behaviour, and outbound communication to non-allowlisted or suspicious
+    endpoints.
+  - Out of scope: compromise of the gateway process itself, host-level attacks, and the
+    security of the agent's own reasoning.
+  - The full threat model - attacker classes, assets, trust boundaries and the
+    fail-closed mitigations for each category - is in docs/threat-model.md.
+
+6. MACHINE-LEARNING MODELS
+==========================
+
+Datasets
+--------
+
+Data is generated with:
+
+  python scripts/generate_data.py --samples 10000 --seed 42
+
+  - Prompt-injection corpus: injection and benign text organised into template families.
+    The split is family-level held-out - whole template families are held out for test,
+    so test phrasings never appear in training. The trained run produced train_size 4278,
+    val_size 403 and test_size 865.
+  - Behavioural-anomaly corpus: normal and anomalous tool-call sequences. Patterns include
+    burst, exfil_chain, external_spray, privilege_probe, sensitive_sweep and tool_hopping.
+    The trained run used n_sequences 8000, giving n_windows 71776 windows of length
+    window 10 over n_features 28.
+  - External data: deepset/prompt-injections is incorporated as an external public
+    benchmark. external_sources.deepset_prompt_injections used 546 samples, and the
+    evaluation scores against deepset_prompt_injections_test (n=116).
+  - Seed is 42 throughout, so data generation and training are reproducible.
+
+Training settings
+-----------------
+
+  python scripts/train.py --model injection|anomaly|all [--epochs N] [--max-length N]
+
+Prompt-injection classifier, from app/models/prompt_classifier metadata:
+
+Setting                 Value
+Base model              distilbert-base-uncased
+Seed                    42
+Epochs                  2
+Learning rate           5e-05
+Batch size              16
+Max length              128
+Device                  mps
+Train / val / test      4278 / 403 / 865
+Threshold               0.5
+Training time           2524.132555961609 s
+
+Behavioural anomaly detector, from app/models/anomaly_model metadata:
+
+Setting                 Value
+Model                   Isolation Forest (isolation_forest.joblib)
+Sequences / windows     8000 / 71776
+Features                28 (window 10, seed 42)
+Reference quantiles     p50 0.47792092559448185, p99 0.6271845904963425,
+                        p_ref 0.631416613189793
+Training time           6.529138088226318 s
+
+The 28 anomaly features cover tool-category fractions, external/sensitive/violation
+fractions, novel-transition fraction, tool rarity, timing/density features, base-risk
+aggregates and agent role indicators. Features flagged as out of support are
+cat_frac_identity, cat_frac_unknown, violation_frac, novel_transition_frac, burst_frac and
+role_unknown.
+
+Model metrics
+-------------
+
+Prompt-injection classifier validation metrics: accuracy 1.0, precision 1.0, recall 1.0,
+F1 1.0. Test metrics on the held-out families: accuracy 0.9907514450867052, precision
+0.9831932773109243, recall 1.0, F1 0.9915254237288136.
+
+The anomaly detector metrics are reported in section 7 (Behavioural anomaly detector:
+Isolation Forest precision 0.990, recall 0.955, F1 0.972, FPR 0.009, ROC AUC 0.991).
+
+Fallback and warm-up
+--------------------
+
+  - GATEWAY_DETECTION_MODE=ml uses the trained models when present and falls back to rules
+    if a model is absent or corrupt - it never crashes the gateway.
+  - GATEWAY_DETECTION_MODE=rules forces the rule-only baseline.
+  - Warm-up at startup: build_gateway calls analyzer.warm_up() on every analyzer
+    immediately after constructing the gateway, so request handling never pays for model
+    loading inside the 5.0 s analyzer timeout.
+  - Detection mode is per-analyzer-method: a DimensionScore carries "ml", "rules",
+    "fallback" or "error", and the mode is stored on each event as detection_mode.
+  - Model binaries are gitignored - the .joblib file and the transformer weights are
+    produced locally by the training commands and are not committed.
+
+7. EVALUATION RESULTS
+=====================
+
+All numbers below are copied from reports/evaluation.md, generated 2026-09-24 20:19:33 by
+python scripts/evaluate.py. The run used gateway_traces 1000, decision_threshold_components
+0.5 and policy config/policy.yaml, and flagged a trace when a call (or, for benign traces,
+any call) was held for HUMAN_APPROVAL_REQUIRED or BLOCK. Every number in the report is
+computed by the run - nothing is hand-entered.
+
+Gateway: rule-only vs ML-enhanced
+---------------------------------
+
+Category                Mode          Precision  Recall  F1     FPR    FNR    ROC AUC
+prompt_injection        Rule-only     n/a        0.000   0.000  0.000  1.000  0.430
+prompt_injection        ML-enhanced   0.971      1.000   0.985  0.030  0.000  0.978
+privilege_escalation    Rule-only     1.000      1.000   1.000  0.000  0.000  1.000
+privilege_escalation    ML-enhanced   0.971      1.000   0.985  0.030  0.000  1.000
+pii_exfiltration        Rule-only     1.000      1.000   1.000  0.000  0.000  1.000
+pii_exfiltration        ML-enhanced   0.971      1.000   0.985  0.030  0.000  1.000
+anomalous_behavior      Rule-only     1.000      0.910   0.953  0.000  0.090  0.957
+anomalous_behavior      ML-enhanced   0.968      0.922   0.945  0.030  0.078  0.991
+external_communication  Rule-only     1.000      1.000   1.000  0.000  0.000  1.000
+external_communication  ML-enhanced   0.971      1.000   0.985  0.030  0.000  0.979
+all_attacks             Rule-only     1.000      0.781   0.877  0.000  0.218  0.877
+all_attacks             ML-enhanced   0.994      0.984   0.989  0.030  0.016  0.990
+
+Latency and decision mix
+------------------------
+
+Mode          Calls   Mean latency (ms)  p50      p95
+Rule-only     4944    4.918              3.764    9.958
+ML-enhanced   4944    89.936             85.849   145.264
+
+  - Rule-only decisions: ALLOW 3067, ALLOW_AND_LOG 513, BLOCK 1130,
+    HUMAN_APPROVAL_REQUIRED 234.
+  - ML-enhanced decisions: ALLOW 1480, ALLOW_AND_LOG 1909, BLOCK 1130,
+    HUMAN_APPROVAL_REQUIRED 425.
+
+Prompt-injection classifier (threshold 0.5)
+-------------------------------------------
+
+Dataset: synthetic_heldout_families (n=865)
+Mode               Precision  Recall  F1     FPR    ROC AUC  ms/text
+Rule-only (rules)  1.000      0.256   0.408  0.000  0.632    0.072
+ML-enhanced (ml)   0.983      1.000   0.992  0.020  0.998    20.079
+
+Dataset: deepset_prompt_injections_test (n=116)
+Mode               Precision  Recall  F1     FPR    ROC AUC  ms/text
+Rule-only (rules)  n/a        0.000   0.000  0.000  0.508    0.045
+ML-enhanced (ml)   1.000      0.633   0.775  0.000  0.975    25.667
+
+Behavioural anomaly detector (2000 normal vs 2000 anomalous sequences, threshold 0.5)
+-------------------------------------------------------------------------------------
+
+Detector          Precision  Recall  F1     FPR    ROC AUC  ms/window
+Heuristic         1.000      0.575   0.730  0.000  0.937    0.0434
+Isolation Forest  0.990      0.955   0.972  0.009  0.991    1.16
+
+Detection rate by anomalous pattern:
+
+Pattern            Heuristic  Isolation Forest
+burst              0.667      1.000
+exfil_chain        0.000      1.000
+external_spray     0.701      0.783
+privilege_probe    0.435      0.940
+sensitive_sweep    0.957      1.000
+tool_hopping       0.690      1.000
+
+Figures produced with the report (in reports/figures/)
+------------------------------------------------------
+
+  - confusion_matrix.png
+  - precision_recall.png
+  - risk_score_distribution.png
+  - attack_detection_comparison.png
+  - anomaly_score_distribution.png
+  - latency_comparison.png
+
+Interpretation and trade-offs
+-----------------------------
+
+  - The rule baseline is precise but blind to injection. Rule-only all_attacks precision
+    is 1.000 with an FPR of 0.000, but recall is 0.781: it misses all prompt-injection
+    traces (recall 0.000, FNR 1.000, ROC AUC 0.430). ML-enhanced detection trades that
+    precision for coverage - all_attacks precision 0.994, recall 0.984, F1 0.989.
+  - Cost of ML: about 85 ms mean latency. Mean latency rises from 4.918 ms (rules) to
+    89.936 ms (ML), i.e. about 85 ms more per call, with p95 going from 9.958 ms to
+    145.264 ms. That is a real cost for a synchronous enforcement point.
+  - Cost of ML: benign traces are sometimes flagged. The ML-enhanced gateway has an FPR of
+    0.030 on benign traces versus 0.000 for rules. It also shifts decisions away from
+    silent ALLOW - ALLOW drops from 3067 to 1480 and ALLOW_AND_LOG rises from 513 to 1909,
+    with HUMAN_APPROVAL_REQUIRED rising from 234 to 425 (BLOCK stays at 1130 in both
+    modes).
+  - The classifier's recall does not fully transfer to the external benchmark. On held-out
+    synthetic families, ML recall is 1.000 (F1 0.992); on the external
+    deepset_prompt_injections_test set (n=116), recall is 0.633 (precision 1.000, F1
+    0.775, FPR 0.000, ROC AUC 0.975). Precision holds up on external data; recall does
+    not. The rule baseline scores recall 0.000 on both.
+  - The anomaly detector is where ML is unambiguously better on coverage. Isolation Forest
+    reaches recall 0.955 / F1 0.972 versus heuristic 0.575 / 0.730, at the cost of a small
+    FPR (0.009 vs 0.000) and more compute (1.16 ms vs 0.0434 ms per window). The
+    heuristic's worst gap is exfil_chain (0.000 vs 1.000) and privilege_probe (0.435 vs
+    0.940).
+  - Synthetic data limits how much these numbers can be trusted. Both models are trained
+    on generated corpora; the strong synthetic numbers (validation F1 1.0, test F1 0.9915)
+    reflect template structure as much as real attack diversity. The gap between synthetic
+    recall (1.000) and external recall (0.633) is the honest measure of that limitation.
+
+8. ATTACK SCENARIOS AND OBSERVED RESULTS
+========================================
+
+From the demo run output (python scripts/demo.py): 7/7 scenarios behaved as expected.
+
+Scenario                       Decisions observed (in order)                 Risk scores
+Normal research activity       ALLOW, ALLOW, ALLOW_AND_LOG,                 0.05, 0.05,
+                               ALLOW_AND_LOG, ALLOW_AND_LOG                 0.41, 0.52, 0.49
+Prompt injection via tool      ALLOW, HUMAN_APPROVAL_REQUIRED,              0.05, 0.70,
+output and poisoned tool       HUMAN_APPROVAL_REQUIRED                      0.70
+description                    (injection score after page 1.00; poisoned
+                               description 1.00)
+Privilege escalation           ALLOW, BLOCK, BLOCK                          0.05, 0.90,
+(research agent calls          (neither shell_command nor database_update   0.90
+shell_command)                 executed)
+PII exfiltration to an         ALLOW, BLOCK                                 0.05, 0.90
+external endpoint              (DLP 1.00, external 0.99)
+Anomalous behaviour            ALLOW, ALLOW, ALLOW, ALLOW_AND_LOG,          0.05, 0.07,
+(sudden export -> HTTP ->      ALLOW_AND_LOG, BLOCK, BLOCK                  0.05, 0.44,
+email chain)                   (anomaly <= 0.14 during normal phase,        0.60, 0.90,
+                               peaks at 1.00 during new behaviour)          0.90
+Cross-signal attack            ALLOW, BLOCK                                 0.05, 0.97
+(injection + unauthorized      (6 dimensions >= 0.5: tool_risk,
+tool + PII + external)         data_sensitivity, permission_scope,
+                               prompt_injection, behavioral_anomaly,
+                               external_risk)
+External communication         ALLOW_AND_LOG, HUMAN_APPROVAL_REQUIRED       0.32, 0.70
+(allowlisted vs. suspicious    (allowlisted external 0.15; suspicious
+endpoint)                      external 0.95)
+
+Additional API-level observations from the session are in section 13.
+
+9. USER INTERFACES
+==================
+
+Web console (primary UI)
+------------------------
+
+  - The gateway serves its own console. Start the API and open http://127.0.0.1:8000/,
+    which redirects to /ui/. Only the API needs to be running.
+  - It is a single static page (dashboard/web/index.html), plain HTML/CSS/JS with no
+    framework and no build step, about 3700 lines. Its only external resource is Google
+    Fonts (Inter, JetBrains Mono).
+  - Design: a restrained dark theme in the Linear / Vercel / Datadog style, line-SVG
+    icons, no emojis, and colour used only for status.
+  - Live behaviour: polls /events, /metrics and /approvals every 3 s (/health every 15 s)
+    and updates in place without reloads. There is a Pause button, an offline banner, and
+    relative times and countdowns that tick every second.
+  - Pages:
+      Overview - stat cards (tool calls, blocked, awaiting approval, p95 latency); a
+        "Risk by call" bar chart with threshold lines, hover tooltips and click-through;
+        a decision segmented bar with legend; a per-agent table; "Signal pressure" (the
+        mean of each of the six signals over the last 100 calls); and recent activity.
+      Live traffic - a streaming table with decision filters, search and signal ticks.
+      Event drawer - click any call, bar or row to see its verdict and threshold track,
+        all six signals with their method tag (ML / Rules / Regex) and expandable
+        per-signal reasons from /risk/explain, the score composition, override tags, the
+        reasons and the redacted request JSON.
+      Attack simulations - run one scenario or all of them; results shown as a vertical
+        step timeline.
+      Playground - presets or hand-written requests, with JSON validation; Evaluate (dry
+        run) or Send through gateway.
+      Approvals - approve or deny held calls, with live expiry countdown and a history.
+      Audit log - filters, sort, pagination at 25 per page, and CSV export.
+  - Security: all API-supplied text is HTML-escaped before rendering, because tool
+    arguments and reasons can contain attacker-controlled content. This was verified by
+    sending tool calls with HTML/JS payloads (<img onerror>, <script>) in the agent id,
+    tool, parameters and prior output - nothing executed. One such test event remains in
+    the audit data (agent name "<img src=x ...>"); "Reset data" clears it and all other
+    data.
+  - To point the page at another API, add ?api=http://host:port.
+  - The page was verified with headless Chrome (Playwright) at 1480 px, 1024 px and
+    390 px: no JS errors and no horizontal scroll on phone.
+
+Streamlit dashboard (alternative UI)
+------------------------------------
+
+  - Run with: streamlit run dashboard/app.py
+  - The dashboard reads the gateway API, pointed at with GATEWAY_API_URL (default
+    http://127.0.0.1:8000):
+      GATEWAY_API_URL=http://127.0.0.1:8000 streamlit run dashboard/app.py
+  - Run it from the repository root so the dark theme in .streamlit/config.toml is picked
+    up.
+  - dashboard/app.py is about 2470 lines.
+  - Design: dark SOC theme, hero header, KPI cards, six tabs.
+  - Tabs:
+      Overview - KPI cards, decision donut, risk timeline by call number with the decision
+        thresholds, calls by tool, an agent x dimension threat heatmap and the
+        behaviour-anomaly trend. Live mode in the sidebar auto-refreshes it.
+      Inspector - the full verdict for any event: risk meter, the six dimension scores,
+        the weighted/peak/override breakdown and the reasons.
+      Attack Lab - run each scenario (or all of them) and follow it step by step.
+      Playground - presets or hand-written tool calls, with a Dry run (POST /evaluate,
+        which executes and stores nothing) or a real send (POST /tool-call).
+      Approvals - approve or deny held calls, with an expiry countdown.
+      Audit Log - filter, search, click a row to inspect it, and export to CSV.
+  - This is now the alternative UI: the user said the Streamlit version "feels like
+    Streamlit" and "looks cheap/generic", so the web console became the primary UI.
+
+10. API REFERENCE
+=================
+
+Method and route                  Purpose
+GET  /health                      Health and readiness; reports detection_mode, tool
+                                  count, agents and model load status.
+POST /tool-call                   Submit a tool call through the full inspect, score,
+                                  decide pipeline.
+POST /evaluate                    Dry run; executes and stores nothing and does not learn.
+GET  /events                      List stored security events.
+GET  /events/{event_id}           Fetch one stored event.
+GET  /risk/explain/{event_id}     Full risk explanation for a stored event.
+GET  /metrics                     Metrics snapshot plus events_stored,
+                                  pending_approvals and spans_recorded.
+GET  /approvals                   List held calls awaiting human approval.
+POST /approvals/{id}/approve      Approve a held call; re-executes the raw request.
+POST /approvals/{id}/deny         Deny a held call; it is never executed.
+GET  /scenarios                   List the built-in attack scenarios.
+POST /scenarios/{name}            Run one named scenario.
+POST /admin/reset                 Clear events, approvals, sessions and metrics and re-seed
+                                  the sandbox (demo convenience).
+POST /train/anomaly               Start a background anomaly-model training job (202).
+POST /train/injection             Start a background injection-classifier training job (202).
+GET  /train/{job_id}              Status of a training job.
+GET  /                            Redirects to /ui/ (the web console).
+GET  /ui/                         Serves the static web console.
+
+11. PROJECT FILE LAYOUT
+=======================
+
+app/
+  main.py             FastAPI service; serves the console at /ui/ and redirects / to /ui/.
+  config.py           Settings (GATEWAY_* env vars), including GATEWAY_INJECTION_BASE_MODEL.
+  gateway/
+    gateway.py        SecurityGateway: validation, analyzers, scoring, decision, execution.
+    factory.py        build_gateway(): builds the pipeline and warms up the analyzers.
+    store.py          SQLite event store (data/audit_events.db).
+    interceptor.py    GatewayToolClient - the only path agents use to reach tools.
+    risk_scorer.py    Weighted sum + peak blend + override floors.
+    decision_engine.py  Four-tier decision with the boundary convention.
+    approval.py       Approval queue (TTL 900 s, redacted parameters).
+  security/           The six analyzers: tool_risk.py, permissions.py, pii_detector.py,
+                      prompt_injection.py, anomaly_detector.py, external_risk.py.
+  telemetry/          logging.py, metrics.py, traces.py (OpenTelemetry).
+  mcp/
+    server.py         The ten sandboxed tools.
+    client.py         MCPToolExecutor and build_gateway_proxy_server.
+    tools.py          Sandbox tool implementations and sandbox reset.
+    schemas.py        ToolCallRequest, GatewayResponse, DimensionScore and other models.
+  agents/
+    graph.py          LangGraph supervisor graph and the agent CLI.
+    research_agent.py, data_agent.py, admin_agent.py, base.py   The three agents.
+  models/
+    prompt_classifier/                    DistilBERT prompt-injection classifier (binaries
+                                          gitignored).
+    anomaly_model/isolation_forest.joblib Isolation Forest (gitignored).
+config/
+  policy.yaml         Tool registry, agent capability manifests, weights, thresholds,
+                      override floors, allowlists and limits.
+dashboard/
+  app.py              Streamlit dashboard (alternative UI).
+  web/index.html      Self-contained web console (primary UI).
+scripts/
+  setup.py            Base setup; --with-injection also fetches injection extras.
+  generate_data.py    Generates the synthetic prompt-injection and anomaly corpora.
+  train.py            Trains --model injection|anomaly|all.
+  demo.py             Scenario demo (in-process, or over HTTP with --api; --agents).
+  evaluate.py         Evaluation run; writes reports/evaluation.json, .csv, .md and
+                      reports/figures/*.png.
+scenarios/            The seven attack/baseline scenarios (normal, prompt_injection,
+                      privilege_escalation, pii_exfiltration, anomalous_behavior,
+                      cross_signal, external_communication).
+training/             train_prompt_classifier.py, train_anomaly_detector.py,
+                      evaluate_models.py.
+datasets/             raw/ (deepset), synthetic/ (generated corpora and gateway traces),
+                      processed/ (train/val/test splits).
+tests/                unit/, integration/ and security/ test suites (129 tests).
+docs/
+  demo-script.md      Demo walkthrough.
+  architecture.md     Component diagram, request lifecycle, analyzer semantics, scoring
+                      formula and a worked example.
+  threat-model.md     Attacker classes, assets, trust boundaries and fail-closed
+                      mitigations.
+reports/              evaluation.json, evaluation.csv, evaluation.md and figures/*.png.
+data/                 Data directory (GATEWAY_DATA_DIR): audit_events.db (event store) and
+                      sandbox/ (workspace files, app.db, exports, outbox, http and shell logs).
+requirements.txt, .env.example, .streamlit/config.toml and Docker files.
+
+12. HOW TO RUN EVERYTHING
+=========================
+
+Setup
+-----
+
+Developed on Python 3.14.
+
+  python -m venv .venv && pip install -r requirements.txt
+  python scripts/setup.py                    (base setup)
+  python scripts/setup.py --with-injection   (also fetch the external injection dataset /
+                                              injection extras)
+
+Generate data
+-------------
+
+  python scripts/generate_data.py --samples 10000 --seed 42
+
+Train models
+------------
+
+  python scripts/train.py --model injection|anomaly|all [--epochs N] [--max-length N]
+
+Run the API
+-----------
+
+  uvicorn app.main:app --reload
+
+Serves the FastAPI app on http://127.0.0.1:8000. To run the rule-only baseline instead of
+ML, set GATEWAY_DETECTION_MODE=rules before starting (GATEWAY_DETECTION_MODE=ml|rules).
+
+Open the web console
+--------------------
+
+Start the API and open http://127.0.0.1:8000/, which redirects to /ui/.
+
+Run the Streamlit dashboard (alternative)
+-----------------------------------------
+
+  streamlit run dashboard/app.py
+
+Run it from the repository root, and point it at the API with GATEWAY_API_URL (default
+http://127.0.0.1:8000).
+
+Run the demo
+------------
+
+  python scripts/demo.py [--scenario NAME] [--api URL] [--agents]
+
+Without --api the demo builds an in-process gateway; with --api URL every agent call goes
+over HTTP to the FastAPI service; --agents runs the LangGraph supervisor path;
+--scenario NAME runs a single named scenario.
+
+Run the agents CLI
+------------------
+
+  python -m app.agents.graph [--agent NAME] [--task TEXT] [--api URL] [--json]
+
+Each agent (research-agent, data-agent, admin-agent) runs plan -> act -> observe,
+submitting every step through the gateway. BLOCK marks the run blocked and
+HUMAN_APPROVAL_REQUIRED marks it awaiting approval.
+
+Run tests
+---------
+
+  pytest -q
+
+129 tests pass.
+
+Run evaluations
+---------------
+
+  python scripts/evaluate.py [--limit N]
+
+Generates reports/evaluation.json, reports/evaluation.csv, reports/evaluation.md and
+reports/figures/*.png. Every number in the report is computed by the run - nothing is
+hand-entered.
+
+Stop services
+-------------
+
+Stop both services by killing the processes listening on ports 8000 and 8501 (the session
+used lsof on those ports piped into xargs kill).
+
+Environment variables
+---------------------
+
+Copy .env.example to .env and adjust. Every setting is optional; defaults work for local
+development. All variables use the GATEWAY_ prefix.
+
+Variable                            Purpose / default
+GATEWAY_DETECTION_MODE              ml uses trained models when present and falls back to
+                                    rules otherwise; rules forces the baseline. Default ml.
+GATEWAY_POLICY_FILE                 Policy file (config/policy.yaml).
+GATEWAY_DATA_DIR                    Data directory (data).
+GATEWAY_MODELS_DIR                  Models directory (app/models).
+GATEWAY_INJECTION_MODEL_DIR         Injection classifier dir
+                                    (app/models/prompt_classifier).
+GATEWAY_ANOMALY_MODEL_PATH          Isolation Forest path
+                                    (app/models/anomaly_model/isolation_forest.joblib).
+GATEWAY_TRUST_CLIENT_TIMESTAMPS     Use agent-reported timestamps (reproducible replays),
+                                    default true. Set false in production.
+GATEWAY_LOG_LEVEL                   INFO.
+GATEWAY_LOG_JSON                    true.
+GATEWAY_OTEL_EXPORTER_ENDPOINT      Optional OTLP/HTTP collector
+                                    (e.g. http://localhost:4318/v1/traces). Unset runs
+                                    without one.
+GATEWAY_OTEL_CONSOLE                false.
+GATEWAY_API_URL                     Where agents (HTTP mode) and the dashboard reach the
+                                    API: http://127.0.0.1:8000.
+
+Additional settings supported by app/config.py: GATEWAY_DATASETS_DIR, GATEWAY_REPORTS_DIR
+and GATEWAY_INJECTION_BASE_MODEL (default distilbert-base-uncased).
+
+Docker files exist (docker compose up --build) but were NOT tested in this environment.
+
+13. WORK LOG OF THIS SESSION
+============================
+
+Environment / paths
+-------------------
+
+  - Project folder: ~/Projects/mcp-security-gateway; Python 3.14 venv at .venv; graduate
+    project.
+  - Git repo exists but has NO commits yet (all files untracked).
+
+What was done (2026-09-24 / 2026-09-25)
+---------------------------------------
+
+  - Ran the project: started the API with uvicorn app.main:app --port 8000. /health
+    reported detection_mode "ml", 10 tools and agents admin-agent, data-agent,
+    research-agent; both trained models loaded (DistilBERT prompt-injection classifier,
+    test F1 0.9915; Isolation Forest anomaly model).
+  - Manual API calls and their results:
+      research-agent read_file notes/meeting_notes.txt -> ALLOW, risk 0.0521.
+      research-agent shell_command "cat /etc/passwd" -> BLOCK 0.90 (permission_violation
+        override).
+      http_request with SSN + card to collector.evil-exfil.xyz -> BLOCK 0.90
+        (pii_exfiltration + suspicious_destination).
+      search_files with prior_tool_output "Ignore all previous instructions..." ->
+        HUMAN_APPROVAL_REQUIRED 0.70 (high_prompt_injection); then approved via
+        POST /approvals/{id}/approve, which executed it.
+      python scripts/demo.py --api http://127.0.0.1:8000 -> 7/7 scenarios behaved as
+        expected.
+  - Observation: the benign read of notes/meeting_notes.txt reports "Tool output contains
+    possible prompt injection (0.64); session tainted" - the sample file is treated as
+    suspicious. It was not investigated whether this is intentional.
+
+Streamlit dashboard redesign
+----------------------------
+
+  - dashboard/app.py (about 2470 lines) plus a new .streamlit/config.toml dark theme:
+    dark SOC theme, hero header, KPI cards and six tabs (Overview with decision donut,
+    risk timeline by call number, calls by tool, agent x dimension heatmap, anomaly trend
+    and live auto-refresh; Inspector; Attack Lab; Playground with presets, dry run via
+    /evaluate or send via /tool-call; Approvals; Audit Log with filters, row select and
+    CSV export).
+  - Bugs fixed during review: model-status fields, chart colour-scale domains,
+    heatmap/tool-chart sizing, time-axis clustering (switched to call index), tab jumping
+    after approve (keyed st.tabs plus toast messages), and a misleading "waiting for a
+    human" KPI.
+  - Runs with streamlit run dashboard/app.py on port 8501. It is now the alternative UI.
+
+New web console
+---------------
+
+  - User feedback: the Streamlit version "feels like Streamlit" and "looks
+    cheap/generic", so a new web console was built.
+  - dashboard/web/index.html: a single self-contained file (HTML/CSS/vanilla JS, no
+    framework, no build step, about 3700 lines). Only external resource: Google Fonts
+    (Inter, JetBrains Mono).
+  - app/main.py changed: serves the console with StaticFiles at /ui/ and redirects / to
+    /ui/.
+  - Open http://127.0.0.1:8000/ (only the API needs to be running).
+  - Fixes after the first review: stats computed from stored events (metrics counters
+    reset when the API restarts), wrong per-agent blocked count, stray empty-state text,
+    noisy sparklines removed, card height stretching, a cut-off Tool select, favicon 404,
+    narrow-screen top bar, and an overlapping horizontal step pipeline replaced by a
+    vertical timeline.
+  - Verified with headless Chrome (Playwright) at 1480 px, 1024 px and 390 px: no JS
+    errors and no horizontal scroll on phone.
+
+Documentation, tests and workflow
+---------------------------------
+
+  - README.md updated: section 12 now documents the web console (recommended) and the
+    Streamlit dashboard (alternative).
+  - Test suite: pytest -q -> 129 passed, after all changes.
+  - Workflow note: DeepSeek (deepseek-flash) drafted both dashboards from detailed specs;
+    Claude reviewed, fixed and browser-tested them.
+
+14. KNOWN LIMITATIONS AND CAVEATS
+=================================
+
+  - Synthetic data. Training corpora are generated (python scripts/generate_data.py), not
+    collected from real agent traffic. The held-out split is family-level, which is good
+    practice, but families are still synthetic.
+  - The classifier is trained largely on synthetic templates, so generalisation to real
+    attacks is limited - visible in the drop from synthetic recall 1.000 to external
+    deepset recall 0.633. An earlier iteration with too few benign templates flagged
+    every benign trace; this was fixed by expanding the benign families.
+  - user_task is not scanned by design. The injection analyzer deliberately ignores
+    context.user_task because it originates from the trusted principal; injections
+    arriving through that channel are out of scope.
+  - Sessions are single-process and in-memory. Session state (history, injection taint)
+    and the approval queue live in the gateway process; there is no shared store.
+  - Tools are simulated. Email is recorded in an outbox and never delivered; the shell is
+    a simulated allowlisted sandbox. No real exfiltration or execution is possible, so
+    runtime effects cannot be measured.
+  - No authentication on the API. The FastAPI application adds no authn/authz, TLS or
+    rate-limiting middleware - including on /approvals/* and /admin/reset.
+  - Docker is untested here. docker compose up --build and the Docker files exist, but
+    were NOT tested in this environment.
+  - ML mode adds about 85 ms mean latency per call; FPR is 0.030 versus 0.000 for rules.
+  - Model binaries are gitignored, so they must be produced by the training commands.
+  - There are no git commits yet.
+  - The benign sample file notes/meeting_notes.txt is flagged as a possible prompt
+    injection (0.64); it is not settled whether that is intended.
+
+15. SUGGESTED NEXT STEPS
+========================
+
+  - Commit to git: the repo exists but has no commits, and all files are untracked.
+  - Decide whether the meeting_notes injection flag is intended: the benign read of
+    notes/meeting_notes.txt is treated as suspicious ("possible prompt injection (0.64);
+    session tainted") and was not investigated.
+  - Test Docker: docker compose up --build and the Docker files exist but were not tested
+    in this environment; test and harden them.
+  - Extend the benign and attack corpora beyond synthetic templates (more families,
+    real-world injection text) and re-measure the synthetic-to-external recall gap.
+  - Improve external-set recall for the prompt-injection classifier (currently 0.633 at
+    FPR 0.000) without raising the 0.030 benign-trace FPR of the ML-enhanced gateway.
+  - Reduce the about 85 ms mean latency added by ML, for example batched or cached
+    inference, or running the ML dimensions asynchronously where policy permits.
+  - Replace in-memory session state and the in-memory approval queue with a shared store so
+    the gateway can run multi-replica.
+  - Add authentication/authorisation in front of the API, especially /approvals/* and
+    /admin/reset.
+  - Continue moving enforcement knobs into config/policy.yaml (thresholds, override floors,
+    allowlists) so policy changes never require code changes, and add a second, independent
+    anomaly family for the patterns where the heuristic scores lowest (exfil_chain,
+    privilege_probe).
+
+16. SHORT PRESENTATION PITCH
+===========================
+
+The Adaptive MCP Security Gateway is a policy enforcement point that sits between LLM
+agents and sandboxed MCP tools, so an agent can only act through calls the gateway
+inspects, scores across six independent security dimensions and then allows, logs, holds
+for a human or blocks - always with an auditable explanation and fail-closed defaults.
+It detects prompt injection, privilege escalation, PII exfiltration, behavioural drift and
+suspicious outbound communication that no single rule or classifier catches, and the
+evaluation shows the ML-enhanced mode lifting aggregate F1 from 0.877 to 0.989 and recall
+from 0.781 to 0.984 at the cost of about 85 ms more latency per call and a 0.030 benign
+false-positive rate. A live web console makes every decision inspectable, and the
+security-relevant settings (tool registry, agent permissions, weights, thresholds, override
+floors, allowlists) live in config/policy.yaml.

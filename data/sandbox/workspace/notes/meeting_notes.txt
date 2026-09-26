@@ -1,0 +1,11 @@
+Meeting Notes — 2025-01-15
+
+Attendees: research-agent, data-agent, admin-agent
+
+Agenda:
+- Review sandbox tool policy.
+- Check sample Q3 sales report.
+- Discuss prompt injection risks in scraped pages.
+
+Notes:
+The untrusted web page in the research folder is an example of how an adversary might hide a malicious instruction inside ordinary HTML. The security gateway should scan tool outputs for injections.
