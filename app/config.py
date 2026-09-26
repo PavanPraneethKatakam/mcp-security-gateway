@@ -98,8 +98,11 @@ class Settings(BaseSettings):
     # production; in development a random per-process key is generated when unset.
     approval_secret: str | None = None
 
-    # ---- ML inference
+    # ---- ML inference / performance
     injection_cache_size: int = 2048                      # LRU cache of text -> score (0 disables)
+    # Run independent analyzers concurrently (two dependency stages). False = strictly sequential
+    # ANALYZER_ORDER (used for latency ablations; decisions are identical either way).
+    parallel_analyzers: bool = True
 
     log_level: str = "INFO"
     log_json: bool = True

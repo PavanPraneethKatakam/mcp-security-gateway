@@ -245,9 +245,13 @@ class SecurityGateway:
                 aspan.set_attribute("analyzer.method", result.method)
                 return result
 
-        for stage in ANALYZER_STAGES:
-            results = await asyncio.gather(*(run(name) for name in stage))
-            ctx.prior.update(dict(zip(stage, results)))
+        if self.settings.parallel_analyzers:
+            for stage in ANALYZER_STAGES:
+                results = await asyncio.gather(*(run(name) for name in stage))
+                ctx.prior.update(dict(zip(stage, results)))
+        else:
+            for name in ANALYZER_ORDER:
+                ctx.prior[name] = await run(name)
         scores = {d: ctx.prior[d] for d in DIMENSIONS}
         return ctx, scores, score_risk(scores, self.policy)
 

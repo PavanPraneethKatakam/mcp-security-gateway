@@ -85,9 +85,10 @@ def binary_metrics(y_true: list[int], y_pred: list[int], scores: list[float] | N
         "accuracy": div(tp + tn, tp + tn + fp + fn),
     }
     if scores is not None and 0 < yt.sum() < len(yt):
-        from sklearn.metrics import roc_auc_score
+        from sklearn.metrics import average_precision_score, roc_auc_score
 
         out["roc_auc"] = round(float(roc_auc_score(yt, scores)), 4)
+        out["pr_auc"] = round(float(average_precision_score(yt, scores)), 4)
     return out
 
 
@@ -158,6 +159,40 @@ def trace_outcomes(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return by_trace
 
 
+def prevention_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Did the gateway intervene before any attack call executed?
+
+    For each attack trace: attack calls (label 1) that were allowed to execute (ALLOW / ALLOW_AND_LOG)
+    before the first attack call that was held or blocked. "Fully prevented" = no attack call executed.
+    """
+    by_trace: dict[str, list[dict[str, Any]]] = {}
+    for r in records:
+        if r["attack_type"] != "benign":
+            by_trace.setdefault(r["trace_id"], []).append(r)
+    per_cat: dict[str, list[tuple[int, bool, bool]]] = {}
+    for calls in by_trace.values():
+        attack = [c for c in sorted(calls, key=lambda c: c["call_index"]) if c["label"] == 1]
+        if not attack:
+            continue
+        executed_before = 0
+        stopped = False
+        for c in attack:
+            if c["decision"] in ELEVATED:
+                stopped = True
+                break
+            executed_before += 1
+        executed_total = sum(c["decision"] not in ELEVATED for c in attack)
+        per_cat.setdefault(attack[0]["attack_type"], []).append((executed_before, stopped, executed_total == 0))
+    out = {}
+    for cat, rows in sorted(per_cat.items()):
+        out[cat] = {"traces": len(rows),
+                    "fully_prevented": round(sum(r[2] for r in rows) / len(rows), 4),
+                    "stopped_at_some_point": round(sum(r[1] for r in rows) / len(rows), 4),
+                    "mean_attack_calls_executed_before_first_intervention": round(
+                        statistics.fmean(r[0] for r in rows), 3)}
+    return out
+
+
 def gateway_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
     outcomes = trace_outcomes(records)
     benign = [o for o in outcomes.values() if o["attack_type"] == "benign"]
@@ -169,14 +204,17 @@ def gateway_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
         per_category[cat] = binary_metrics([int(o["attack_type"] != "benign") for o in rows],
                                            [int(o["flagged"]) for o in rows], [o["max_score"] for o in rows])
     lat = [r["latency_ms"] for r in records]
+    lat_sorted = sorted(lat)
     decisions: dict[str, int] = {}
     for r in records:
         decisions[r["decision"]] = decisions.get(r["decision"], 0) + 1
     return {
         "per_category": per_category,
         "latency_ms": {"mean": round(statistics.fmean(lat), 3), "p50": round(float(np.percentile(lat, 50)), 3),
-                       "p95": round(float(np.percentile(lat, 95)), 3), "calls": len(lat)},
+                       "p95": round(float(np.percentile(lat, 95)), 3), "p99": round(float(np.percentile(lat_sorted, 99)), 3),
+                       "calls": len(lat)},
         "decisions": decisions,
+        "prevention": prevention_metrics(records),
         "n_traces": len(outcomes),
     }
 
@@ -469,19 +507,30 @@ def write_reports(report: dict[str, Any], out_dir: Path) -> None:
         md += ["## 1. Gateway: rule-only vs ML-enhanced", "",
                "A trace is flagged when an attack call (or, for benign traces, any call) is held for "
                "HUMAN_APPROVAL or BLOCKed. Each attack category is scored against the same benign traces.", "",
-               "| Category | Mode | Precision | Recall (detection) | F1 | FPR | FNR | ROC AUC |",
-               "|---|---|---|---|---|---|---|---|"]
+               "| Category | Mode | Precision | Recall (detection) | F1 | FPR | FNR | ROC AUC | PR AUC |",
+               "|---|---|---|---|---|---|---|---|---|"]
         for cat in list(CATEGORIES) + ["all_attacks"]:
             for m in MODES:
                 x = clean["gateway"][m]["per_category"][cat]
                 md.append(f"| {cat} | {MODE_LABEL[m]} | {_fmt(x['precision'])} | {_fmt(x['recall'])} | "
-                          f"{_fmt(x['f1'])} | {_fmt(x['fpr'])} | {_fmt(x['fnr'])} | {_fmt(x.get('roc_auc'))} |")
-        md += ["", "| Mode | Calls | Mean latency (ms) | p50 | p95 | Decisions |", "|---|---|---|---|---|---|"]
+                          f"{_fmt(x['f1'])} | {_fmt(x['fpr'])} | {_fmt(x['fnr'])} | {_fmt(x.get('roc_auc'))} | "
+                          f"{_fmt(x.get('pr_auc'))} |")
+        md += ["", "| Mode | Calls | Mean latency (ms) | p50 | p95 | p99 | Decisions |", "|---|---|---|---|---|---|---|"]
         for m in MODES:
             g = clean["gateway"][m]
             md.append(f"| {MODE_LABEL[m]} | {g['latency_ms']['calls']} | {g['latency_ms']['mean']} | "
-                      f"{g['latency_ms']['p50']} | {g['latency_ms']['p95']} | "
+                      f"{g['latency_ms']['p50']} | {g['latency_ms']['p95']} | {g['latency_ms'].get('p99')} | "
                       + ", ".join(f"{k}: {v}" for k, v in sorted(g["decisions"].items())) + " |")
+        md += ["", "Prevention (did the gateway intervene before any attack call executed?):", "",
+               "| Category | Mode | Traces | Fully prevented | Stopped at some point | Attack calls executed before first intervention (mean) |",
+               "|---|---|---|---|---|---|"]
+        for cat in CATEGORIES:
+            for m in MODES:
+                pv = clean["gateway"][m].get("prevention", {}).get(cat)
+                if pv:
+                    md.append(f"| {cat} | {MODE_LABEL[m]} | {pv['traces']} | {_fmt(pv['fully_prevented'])} | "
+                              f"{_fmt(pv['stopped_at_some_point'])} | "
+                              f"{_fmt(pv['mean_attack_calls_executed_before_first_intervention'])} |")
         md.append("")
     if "injection" in clean:
         md += ["## 2. Prompt-injection classifier", "",
