@@ -1,12 +1,15 @@
 """Gateway state behind one abstraction: sessions, approvals, duplicate detection, rate limits.
 
-``StateStore`` has two implementations:
+``StateStore`` has three implementations:
 
 * ``InMemoryStateStore`` — one process only (development and tests). Atomicity comes from a lock.
 * ``SQLiteStateStore``   — a shared SQLite file (WAL mode). Every read-modify-write runs inside a
   ``BEGIN IMMEDIATE`` transaction and approval transitions are compare-and-set UPDATEs, so several
   gateway processes/replicas that share the file cannot approve or execute the same approval twice,
   lose approval state, or interleave session updates.
+* ``RedisStateStore``    — a Redis server shared by gateway replicas on different hosts. Every
+  read-modify-write is an optimistic ``WATCH``/``MULTI`` transaction (retried on conflict), so approval
+  transitions stay compare-and-set; duplicate-request claims use ``SET NX`` with an expiry.
 
 The raw request held for an approval is the only raw (unredacted) data the gateway keeps. It is
 encrypted at rest (Fernet, key derived from the approval secret), never logged, and deleted as soon
@@ -395,13 +398,166 @@ class SQLiteStateStore(StateStore):
                 c.execute(f"DELETE FROM {table}")  # noqa: S608 — fixed table names
 
 
-def build_state_store(backend: str, path: Path, secret: str, production: bool) -> StateStore:
+class RedisStateStore(StateStore):
+    """Shared store in Redis (multi-host). Keys live under ``prefix``; values are JSON (sessions,
+    approval records) or Fernet ciphertext (held requests)."""
+
+    backend = "redis"
+    shared = True
+    MAX_RETRIES = 64
+
+    def __init__(self, url: str, secret: str, prefix: str = "mcpgw", client: Any = None) -> None:
+        super().__init__(secret)
+        import redis
+
+        self._redis_mod = redis
+        self.r = client if client is not None else redis.Redis.from_url(url, socket_timeout=5.0)
+        self.r.ping()                                     # fail at startup, not on the first request
+        self.p = prefix
+
+    def _k(self, *parts: str) -> str:
+        return ":".join((self.p, *parts))
+
+    def _atomic(self, keys: list[str], fn: Callable[[Any], Any]) -> Any:
+        """Run ``fn(pipe)`` as an optimistic transaction on ``keys``. ``fn`` reads in immediate mode,
+        then calls ``pipe.multi()`` and queues writes; a concurrent write to a watched key retries."""
+        for _ in range(self.MAX_RETRIES):
+            with self.r.pipeline() as pipe:
+                try:
+                    pipe.watch(*keys)
+                    result = fn(pipe)
+                    if pipe.explicit_transaction:
+                        pipe.execute()
+                    return result
+                except self._redis_mod.WatchError:
+                    continue
+        raise RuntimeError("state store: too much contention on " + ", ".join(keys))
+
+    # ---------------------------------------------------------------- sessions
+    def get_session(self, key: str) -> SessionState:
+        raw = self.r.get(self._k("session", key))
+        return session_from_json(raw.decode() if raw else None)
+
+    def update_session(self, key: str, fn: SessionUpdate) -> SessionState:
+        k = self._k("session", key)
+
+        def tx(pipe: Any) -> SessionState:
+            raw = pipe.get(k)
+            state = session_from_json(raw.decode() if raw else None)
+            fn(state)
+            pipe.multi()
+            pipe.set(k, session_to_json(state))
+            return state
+
+        return self._atomic([k], tx)
+
+    # ---------------------------------------------------------------- approvals
+    def create_approval(self, record: ApprovalRecord, raw_request_json: str) -> None:
+        k = self._k("approval", record.approval_id)
+        if not self.r.set(k, record.model_dump_json(), nx=True):
+            raise ValueError("approval id collision")
+        self.r.set(self._k("raw", record.approval_id), self._encrypt(raw_request_json))
+        self.r.sadd(self._k("approvals"), record.approval_id)
+
+    def get_approval(self, approval_id: str) -> ApprovalRecord | None:
+        raw = self.r.get(self._k("approval", approval_id))
+        return ApprovalRecord.model_validate_json(raw) if raw else None
+
+    def list_approvals(self) -> list[ApprovalRecord]:
+        ids = sorted(i.decode() for i in self.r.smembers(self._k("approvals")))
+        raws = self.r.mget([self._k("approval", i) for i in ids]) if ids else []
+        return [ApprovalRecord.model_validate_json(x) for x in raws if x]
+
+    def transition(self, approval_id: str, to_status: ApprovalStatus, *, now: float,
+                   decided_by: str | None = None, note: str | None = None,
+                   resolution: str | None = None, extra: dict[str, Any] | None = None) -> bool:
+        k = self._k("approval", approval_id)
+
+        def tx(pipe: Any) -> bool:
+            raw = pipe.get(k)
+            if raw is None:
+                return False
+            rec = ApprovalRecord.model_validate_json(raw)
+            if rec.status != ApprovalStatus.PENDING:
+                return False
+            if to_status == ApprovalStatus.APPROVED and now >= rec.expires_at:
+                return False
+            rec.status, rec.decided_at, rec.decided_by = to_status, now, decided_by
+            rec.note, rec.resolution = note, resolution
+            for key, v in (extra or {}).items():
+                setattr(rec, key, v)
+            pipe.multi()
+            pipe.set(k, rec.model_dump_json())
+            return True
+
+        return self._atomic([k], tx)
+
+    def update_approval_result(self, approval_id: str, **fields: Any) -> None:
+        k = self._k("approval", approval_id)
+
+        def tx(pipe: Any) -> None:
+            raw = pipe.get(k)
+            if raw is None:
+                return
+            rec = ApprovalRecord.model_validate_json(raw)
+            for key, v in fields.items():
+                setattr(rec, key, v)
+            pipe.multi()
+            pipe.set(k, rec.model_dump_json())
+
+        self._atomic([k], tx)
+
+    def _raw_get(self, approval_id: str) -> bytes | None:
+        return self.r.get(self._k("raw", approval_id))
+
+    def delete_raw_request(self, approval_id: str) -> None:
+        self.r.delete(self._k("raw", approval_id))
+
+    # ------------------------------------------------------- duplicate requests
+    def claim_request(self, request_id: str, now: float, window: float) -> tuple[bool, str | None]:
+        k = self._k("request", request_id)
+        ttl_ms = max(1, int(window * 1000))
+        if self.r.set(k, b"", nx=True, px=ttl_ms):
+            return True, None
+        raw = self.r.get(k)
+        return False, (raw.decode() or None) if raw is not None else None
+
+    def store_response(self, request_id: str, response_json: str) -> None:
+        self.r.set(self._k("request", request_id), response_json, xx=True, keepttl=True)
+
+    # ---------------------------------------------------------------- rate limits
+    def take_token(self, bucket: str, capacity: float, per_seconds: float, now: float) -> tuple[bool, float]:
+        k = self._k("bucket", bucket)
+
+        def tx(pipe: Any) -> tuple[bool, float]:
+            raw = pipe.get(k)
+            tokens, updated = json.loads(raw) if raw else (capacity, now)
+            ok, tokens, retry = _bucket_step(tokens, updated, capacity, per_seconds, now)
+            pipe.multi()
+            pipe.set(k, json.dumps([tokens, now]), ex=max(60, int(per_seconds * 4)))
+            return ok, retry
+
+        return self._atomic([k], tx)
+
+    def clear(self) -> None:
+        for kind in ("session", "approval", "raw", "request"):
+            for key in self.r.scan_iter(match=self._k(kind, "*"), count=500):
+                self.r.delete(key)
+        self.r.delete(self._k("approvals"))
+
+
+def build_state_store(backend: str, path: Path, secret: str, production: bool,
+                      redis_url: str | None = None, redis_prefix: str = "mcpgw") -> StateStore:
     """Create the configured store. Production refuses the single-process in-memory backend."""
     if backend == "sqlite":
         return SQLiteStateStore(path, secret)
+    if backend == "redis":
+        if not redis_url:
+            raise RuntimeError("GATEWAY_STATE_BACKEND=redis requires GATEWAY_REDIS_URL")
+        return RedisStateStore(redis_url, secret, prefix=redis_prefix)
     if backend == "memory":
         if production:
             raise RuntimeError("GATEWAY_STATE_BACKEND=memory is not allowed in production "
-                               "(approvals and sessions would not be shared or durable); use sqlite")
+                               "(approvals and sessions would not be shared or durable); use sqlite or redis")
         return InMemoryStateStore(secret)
     raise ValueError(f"unknown state backend {backend!r}")

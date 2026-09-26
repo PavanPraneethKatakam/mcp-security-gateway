@@ -54,7 +54,8 @@ def build_gateway(settings: Settings | None = None, policy: Policy | None = None
                                       secret, settings.is_production)
         else:
             state = build_state_store(settings.state_backend, settings.state_db_file, secret,
-                                      settings.is_production)
+                                      settings.is_production, redis_url=settings.redis_url,
+                                      redis_prefix=settings.redis_prefix)
     approvals = ApprovalManager(state, policy.approvals["ttl_seconds"], secret, audit=store.audit)
     executor = MCPToolExecutor(build_tool_server())
     gateway = SecurityGateway(policy, settings, executor, store, approvals, analyzers, state=state)
