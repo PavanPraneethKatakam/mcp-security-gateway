@@ -1,3 +1,7 @@
+# NOTE: not tested in the development environment (Docker unavailable there). See docs/deployment.md.
+# Development-style local demo: the frozen web console sends no credentials, so the containerised API
+# runs in development mode and treats the Docker bridge network like loopback. For production, set
+# GATEWAY_ENV=production, API keys, GATEWAY_APPROVAL_SECRET and put an authenticating proxy in front.
 services:
   gateway:
     build: .
@@ -6,13 +10,20 @@ services:
       - path: .env
         required: false
     environment:
+      GATEWAY_ENV: ${GATEWAY_ENV:-development}
       GATEWAY_DETECTION_MODE: ${GATEWAY_DETECTION_MODE:-ml}
+      GATEWAY_STATE_BACKEND: sqlite
+      GATEWAY_STATE_DB_PATH: /app/state/state.db
+      GATEWAY_DEV_TRUSTED_CIDRS: ${GATEWAY_DEV_TRUSTED_CIDRS:-172.16.0.0/12,192.168.0.0/16}
+      GATEWAY_TRUST_CLIENT_TIMESTAMPS: "false"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"             # bind to the host's loopback only
     volumes:
-      - ./app/models:/app/app/models      # trained models from the host, if any
+      - ./app/models:/app/app/models:ro    # trained models from the host, if any
+      - gateway-state:/app/state           # shared state (sessions, approvals, rate limits)
+      - gateway-data:/app/data             # audit store + sandbox
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -24,6 +35,11 @@ services:
         condition: service_healthy
     environment:
       GATEWAY_API_URL: http://gateway:8000
+      GATEWAY_API_TOKEN: ${GATEWAY_DASHBOARD_TOKEN:-}   # needed when the gateway runs in production mode
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+
+volumes:
+  gateway-state:
+  gateway-data:

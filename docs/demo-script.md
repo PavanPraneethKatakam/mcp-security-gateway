@@ -265,7 +265,7 @@ curl -s "http://127.0.0.1:8000/approvals?status=PENDING" | python -m json.tool
 
 **Say:**
 
-"Held calls don't execute and they don't disappear. They land here with an id, the redacted parameters, the score and the reasons — the raw request is kept in process memory only, never persisted or logged.
+"Held calls don't execute and they don't disappear. They land here with an id, the redacted parameters, the score and the reasons — the raw request is stored encrypted, bound to the record by an HMAC, never logged, and deleted once the call is resolved.
 
 I have **{read the count}** pending. Let me take the two extremes.
 
@@ -277,7 +277,7 @@ curl -s -X POST http://127.0.0.1:8000/approvals/<approval_id>/approve \
   -d '{"reviewer":"demo","note":"allow-listed weather API, no sensitive payload"}'
 ```
 
-On approval the raw request is re-executed through the MCP executor, the tool result is stored on the approval record, the event's `executed` flag flips and the explanation gets the line **`Human reviewer approved the call (demo)`**. There's a warning-level `approval resolved` log entry with the id, status and reviewer.
+Before anything runs, the gateway **revalidates**: it decrypts the held request, recomputes the HMAC (a modified request is refused), checks agent, tool, session and policy version, and re-runs all six analyzers — a call that would now be BLOCKed is refused. Only then does an atomic `PENDING → APPROVED` transition pick exactly one winner, which executes once. The approval is attributed to the **authenticated principal** (`decided_by: "local-dev"` in development; the `reviewer` field is only a label), and the audit log gets `approval_approved`.
 
 **Deny** the webhook call:
 
@@ -287,9 +287,9 @@ curl -s -X POST http://127.0.0.1:8000/approvals/<approval_id>/deny \
   -d '{"reviewer":"demo","note":"suspicious endpoint, payload not justified"}'
 ```
 
-Nothing executes; the record is closed as `DENIED` with `decided_at` and `decided_by`. Re-resolving returns 409, an unknown id is 404, and an expired one is 410 — expiry is lazy and checked on every list, get and resolve.
+Nothing executes; the record is closed as `DENIED` with `decided_at` and `decided_by`. Re-resolving returns 409 and is audited as `approval_replay_attempt`; an unknown id is 404, and an expired one is 410.
 
-Two honest caveats I'll flag once and not hide: resolution **does not re-run the analyzers**, and the queue lives in process memory, so it is single-replica."
+Honest caveat: with the default in-memory state backend the queue is single-process; production requires the shared SQLite backend, which keeps approvals atomic across replicas."
 
 ---
 
@@ -405,3 +405,30 @@ It degrades, it doesn't fall over. `ml` mode **falls back to rules** if the inje
 | Test suite **129 passed** | `pytest -q` |
 
 **Commands used in this script (all verified to exist):** `python scripts/setup.py [--with-injection]`, `python scripts/generate_data.py --samples 10000 --seed 42`, `python scripts/train.py --model injection|anomaly|all [--epochs --max-length]`, `python scripts/evaluate.py [--limit N]`, `python scripts/demo.py [--scenario NAME] [--api URL] [--agents]`, `uvicorn app.main:app --reload`, `streamlit run dashboard/app.py` (env `GATEWAY_API_URL`), `pytest -q`, `python -m venv .venv && pip install -r requirements.txt` (Python 3.14), `GATEWAY_DETECTION_MODE=ml|rules`, `docker compose up --build` (**files exist, not tested in this environment**).
+
+---
+
+## F. Optional segment (60–90 s) · Security controls of the API itself
+
+Start a second, production-mode instance on another port (the first one stays in development mode for
+the console):
+
+```bash
+python scripts/create_api_key.py --name op --role operator     # copy KEY and the config line
+export GATEWAY_ENV=production GATEWAY_API_KEYS="op:operator:<sha256>" \
+       GATEWAY_APPROVAL_SECRET="$(python -c 'import secrets;print(secrets.token_hex(32))')" \
+       GATEWAY_STATE_BACKEND=sqlite GATEWAY_DATA_DIR=/tmp/gw-prod
+uvicorn app.main:app --port 8001 &
+
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8001/events                 # 401
+curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $KEY" \
+     -X POST http://127.0.0.1:8001/admin/reset                                        # 403 (operator)
+curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8001/audit/log?kind=authz_failure
+curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8001/audit/verify           # {"ok": true, ...}
+```
+
+**Say:** "The gateway protects agents from tools — and itself from its callers. Keys are stored as
+SHA-256 digests only, roles are enforced per route, failures are audited without the credential and
+throttled, the audit tables are append-only and hash-chained, and a malformed policy file stops the
+service instead of running with a weaker policy."
+

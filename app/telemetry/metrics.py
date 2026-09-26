@@ -100,6 +100,22 @@ def _get_otel_instruments() -> tuple[Any, Any] | None:
             return None
 
 
+_OTEL_SECURITY_COUNTER: Any = None
+
+
+def _get_security_counter() -> Any:
+    """OTel mirror for security events (auth failures, rate limits, approval lifecycle, ...)."""
+    global _OTEL_SECURITY_COUNTER
+    if _OTEL_SECURITY_COUNTER is None and not _OTEL_IMPORT_FAILED:
+        try:
+            from opentelemetry.metrics import get_meter
+            _OTEL_SECURITY_COUNTER = get_meter("gateway").create_counter(
+                "gateway.security_events", description="Security-relevant gateway events by kind", unit="1")
+        except Exception:
+            return None
+    return _OTEL_SECURITY_COUNTER
+
+
 class GatewayMetrics:
     """Thread-safe in-process metrics store for the gateway."""
 
@@ -196,6 +212,12 @@ class GatewayMetrics:
         """Count a security-relevant event (never pass credentials or raw data here)."""
         with self._lock:
             self.security[kind] += n
+        counter = _get_security_counter()
+        if counter is not None:
+            try:
+                counter.add(n, {"kind": kind})
+            except Exception:
+                pass
 
     def snapshot(self) -> dict[str, Any]:
         """Return a consistent snapshot of counts and latency/score statistics."""

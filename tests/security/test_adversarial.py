@@ -436,3 +436,11 @@ async def test_parallel_and_sequential_analyzers_give_identical_results(gateway)
             scores, expl = await analyze(gateway, r)
             out[parallel].append(({d: s.score for d, s in scores.items()}, expl.final_score, expl.decision))
     assert out[True] == out[False]
+
+
+def test_card_numbers_in_card_context_are_redacted_even_if_luhn_fails():
+    from app.security.pii_detector import get_detector
+    red = get_detector().redact("Ana Lopez card 4485 2811 6203 3339 and cc: 4000-1234-5678-9010")
+    assert "4485 2811 6203 3339" not in red and "4000-1234-5678-9010" not in red
+    # Without card context, arbitrary Luhn-invalid digit runs (order ids) are left alone.
+    assert "1234 5678 9012 3456" in get_detector().redact("order 1234 5678 9012 3456 shipped")

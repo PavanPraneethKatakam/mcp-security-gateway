@@ -923,13 +923,13 @@ dependency pinning, signature verification, or SBOM handling in the reviewed cod
 
 | STRIDE | Threat | Primary dimension(s) | Deterministic controls | Scenario evidence |
 |---|---|---|---|---|
-| **S**poofing | Claiming another agent's identity | `permission_scope` | `agents.<id>` manifest lookup; `unknown_agent` floor `0.90`; `agent_id` format check only — **no authentication** | `scenarios/privilege_escalation.py`, `scenarios/anomalous_behavior.py` |
+| **S**poofing | Claiming another agent's identity | `permission_scope` | `agents.<id>` manifest lookup; `unknown_agent` floor `0.90`; API keys with roles; `agent` keys bound to one `agent_id` (the body cannot claim another) — see §10 | `scenarios/privilege_escalation.py`, `scenarios/anomalous_behavior.py` |
 | **T**ampering | Indirect prompt injection via tool output / document / web content | `prompt_injection`, session taint | Untrusted-channel source set (`tool_description` unpinned, `prior_tool_output`, parameters ≥ 12 chars); rules + DistilBERT noisy-OR with rule fallback and 1500-char chunking; `session.taint_threshold: 0.6`; `_scan_tool_output` + taint on both the immediate and the approved execution path; `high_prompt_injection` `min_score: 0.85` floor `0.70`; `after_injection` signal in `external_risk` | `scenarios/prompt_injection.py`, `scenarios/cross_signal.py` |
 | **T**ampering | Tool poisoning via a modified description | `prompt_injection` | Exact-match pinning against `tools.<name>.description` (`details.tool_description_pinned`); non-matching descriptions scanned; `unknown_tool` floor `0.90` for unregistered names | `scenarios/prompt_injection.py` (`POISONED_DESCRIPTION`) |
 | **R**epudiation | Denying that a call was made or approved | — (audit) | `SecurityEvent` per call in `EventStore`; audit logger level by decision; `approvals.ttl_seconds: 900`; `resolve_approval` records reviewer, note, and any post-approval injection finding | all scenarios (via `ScenarioRun.record`) |
 | **I**nformation disclosure | PII / credentials reaching an external party | `data_sensitivity`, `external_risk` | `pii_exfiltration` min severity `0.7` floor `0.90`; allowlists + suspicious TLD/keyword lists; `redact_value` on stored parameters; outbox stores hashes not bodies | `scenarios/pii_exfiltration.py`, `scenarios/cross_signal.py` |
 | **I**nformation disclosure | Bulk export of database tables | `data_sensitivity`, `permission_scope` | `export_data` table allowlist `{users, orders, audit_log}`, column validation, `LIMIT`; `accesses_sensitive_data: true` raises the DLP floor to `0.25` | `scenarios/anomalous_behavior.py` |
-| **D**enial of service | Oversized payloads, slow analyzers, replay | — (limits) | `max_payload_bytes: 65536`; `analyzer_timeout_seconds: 5.0`; `duplicate_window_seconds: 300` returning the prior decision without re-executing | — |
+| **D**enial of service | Oversized payloads, slow analyzers, replay, request floods | — (limits) | streaming body limit (incl. chunked); `max_payload_bytes`, `max_string_length`, `max_nesting_depth`; `analyzer_timeout_seconds: 5.0`; atomic duplicate claims; per-principal token-bucket rate limits and per-address auth-failure throttling (§10) | `tests/security/test_api_security.py` |
 | **E**levation of privilege | Calling a tool outside the manifest | `permission_scope` | `tool_not_in_manifest` → `1.0`; `permission_violation` floor `0.90`; "Blocked: tool was not executed" | `scenarios/privilege_escalation.py` |
 | **E**levation of privilege | Privileged writes / sandbox escape via an in-scope tool | `tool_risk`, `permission_scope`, sandbox | SQL authorizers (no DDL/`ATTACH`/`PRAGMA`); single-statement enforcement; read-only URI for queries; `_resolve_workspace_path` containment; `SHELL_METACHARS` rejection | `scenarios/privilege_escalation.py` |
 
@@ -938,14 +938,89 @@ dependency pinning, signature verification, or SBOM handling in the reviewed cod
 | Threat | Dimension(s) / override(s) | Residual risk |
 |---|---|---|
 | **T1** Prompt injection (direct and indirect) | `prompt_injection` (w `0.15`); untrusted-channel source set with `user_task` deliberately excluded; rules + DistilBERT noisy-OR, rule-only fallback, chunking; `high_prompt_injection` (`min_score 0.85`, floor `0.70`); session taint `0.6` / decay `0.85`; `_scan_tool_output` on both execution paths; `external_risk.after_injection` | Detection is heuristic in both halves; silent degradation to rules when the model is unusable; the caller's own `user_task` is not scored by design (a misled caller is not covered); parameters shorter than 12 characters are not scanned; taint decays; injected text is not removed from returned results; the scored window/taint lifetime is bounded |
-| **T2** Excessive agency | `permission_scope` (w `0.20`); agent manifests; `permission_violation` / `unknown_agent` / `unknown_tool` floors `0.90`; approval tier + 900 s TTL with output scanning on approval; `max_payload_bytes: 65536` | `agent_id` unauthenticated; `missing_permissions` (`0.8`) has no override and can resolve to ALLOW_AND_LOG; authority is per-agent, not per-task or per-parameter |
+| **T2** Excessive agency | `permission_scope` (w `0.20`); agent manifests; `permission_violation` / `unknown_agent` / `unknown_tool` floors `0.90` (policy schema forbids disabling or lowering them below the approval threshold); approval tier + 900 s TTL with revalidation and output scanning on approval; `max_payload_bytes: 65536` | `agent_id` is authenticated only when agent-bound API keys are used (development loopback requests are trusted); `missing_permissions` (`0.8`) has no override and can resolve to ALLOW_AND_LOG; authority is per-agent, not per-task or per-parameter |
 | **T3** Privilege escalation | `permission_scope`; `tool_risk` (`unknown_tool_risk: 1.0`); SQLite authorizers; single-statement check; path containment; shell allowlist + metachar rejection | Escalation inside an authorised tool (arbitrary `UPDATE`/`DELETE` for `admin-agent`); `audit_log` actor is `"mcp-sandbox"`, not the agent; impersonation of a privileged `agent_id` |
 | **T4** Sensitive data leakage | `data_sensitivity` (w `0.20`); `pii_exfiltration` (min severity `0.7`, floor `0.90`); `redact_value`; audit minimisation; export/read/write size caps; outbox hashing | Redaction does not cover `GatewayResponse.tool_result`; NER depends on optional spaCy; prior-output flow checked only for `external` tools; `min_severity: 0.7` leaves lower-severity leakage to the other dimensions |
 | **T5** Tool poisoning | Exact-match description pinning against the registry (`details.tool_description_pinned`); `prompt_injection` scan of every non-pinned description; `unknown_tool` floor `0.90`; manifests; sandbox allowlists | Pinning is only as trustworthy as `config/policy.yaml` (and `POLICY_FILE`); pinning is exact-match, so a modified description is caught only by the injection scan, and an innocuous-sounding modification with no instruction-like phrasing may evade it; no description versioning, schema, or length cap |
 | **T6** External exfiltration | `external_risk` (w `0.20`); `external.allowlist_domains` / `email_allowlist_domains`; `suspicious_tlds` / `suspicious_keywords`; noisy-OR signals; `suspicious_destination` floor `0.70`; `pii_exfiltration` floor `0.90`; simulated HTTP/email | Containment here is simulation, not egress control; allowlisted destinations are trusted; host-only scoring ignores path/query/headers/body; non-suspicious non-allowlisted hosts accrue only `not_allowlisted: 0.6` |
-| **T7** Anomalous behaviour | `behavioral_anomaly` (w `0.10`); per-session history including blocked attempts, scored over `policy.session.history_window` (read by both the analyzer and the heuristic scorer) with a 50-entry retention cap; Isolation Forest with out-of-support check, else fixed-weight heuristic fallback; `peak_blend: 0.4`; `agent_not_external: 0.5` in `external_risk`; taint decay | Lowest weight; in-memory, per-process, restart-lossy session state; `agent:<id>` fallback merges sessions; the scored window is a fixed count (10) regardless of the 50 retained entries, so slow-spaced anomalies are missed; a missing/corrupt model silently degrades to fixed heuristic weights and the ML baseline is frozen at training time; features depend on prior dimensions' scores; no rate limiting beyond duplicate suppression |
+| **T7** Anomalous behaviour | `behavioral_anomaly` (w `0.10`); per-session history including blocked attempts, scored over `policy.session.history_window` (read by both the analyzer and the heuristic scorer) with a 50-entry retention cap; Isolation Forest with out-of-support check, else fixed-weight heuristic fallback; `peak_blend: 0.4`; `agent_not_external: 0.5` in `external_risk`; taint decay | Lowest weight; session state is per-process in development (shared SQLite state in production, §10); `agent:<id>` fallback merges sessions; the scored window is a fixed count (10) regardless of the 50 retained entries, so slow-spaced anomalies are missed; a missing/corrupt model silently degrades to fixed heuristic weights and the ML baseline is frozen at training time; features depend on prior dimensions' scores; long benign sessions raise frequent anomaly false alarms (see `docs/evaluation-methodology.md` §3E) |
+
+
+## 10. Hardening pass (2026-09): new attack surfaces and controls
+
+The first version of this model treated the HTTP API, the approval queue and the policy file as
+trusted. They are attack surfaces in their own right; this section adds them.
+
+### T8 — API abuse and credential abuse · STRIDE: Spoofing / Elevation of privilege
+Unauthenticated callers, stolen or guessed keys, a viewer trying operator actions, an agent key used to
+act as another agent. **Controls:** bearer API keys stored as SHA-256 digests, constant-time lookup,
+expiry; roles `viewer < operator < admin` + `agent`; agent keys bound to one `agent_id`; production
+refuses to start without keys; failures audited (never the credential) and throttled per address.
+**Residual:** development mode trusts loopback clients (documented; disabled in production); no key
+rotation workflow beyond expiry; no mTLS.
+
+### T9 — Unauthorized, replayed or mutated approvals · STRIDE: Tampering / Elevation of privilege
+Approving without the operator role, approving twice, approving after expiry, changing the held
+request, reusing an approval for another request, approving after the policy or session changed.
+**Controls:** see `docs/approval-security.md` — operator role, HMAC request binding, encrypted raw
+request, atomic CAS lifecycle across replicas, full revalidation (identity, manifest, policy hash,
+re-analysis) before the only execution path, `decided_by` = authenticated principal, audit records.
+**Residual:** a legitimate operator can approve a non-BLOCK dangerous call (that is the human's job);
+an attacker holding both the state file and the approval secret can read held requests.
+
+### T10 — Policy tampering / unsafe configuration · STRIDE: Tampering
+Disabling mandatory overrides, lowering floors, adding tools to manifests without permissions,
+ambiguous YAML (duplicate keys), unsafe YAML tags, malformed values. **Controls:** strict
+`PolicySchema`, safety invariants, safe loader rejecting duplicates, fail-closed startup, policy
+version/hash on every event and approval, approvals invalidated (or revalidated) when the hash changes.
+**Residual:** anyone who can write a *valid* policy controls the gateway — protect the file (and
+`GATEWAY_POLICY_FILE`) with file-system permissions and change review.
+
+### T11 — Session-state corruption and race conditions · STRIDE: Tampering
+Concurrent calls interleaving history, replicas losing approval state, duplicate request ids racing.
+**Controls:** `StateStore` with atomic read-modify-write (SQLite `BEGIN IMMEDIATE`), CAS approval
+transitions, atomic duplicate claims, per-session serialisation in-process; production refuses
+in-memory state. **Residual:** no network state store yet; simultaneous same-session calls on two
+replicas may each be analysed without the other's entry.
+
+### T12 — Rate-limit and resource abuse · STRIDE: Denial of service
+Flooding `/tool-call`, `/approvals/*`, `/admin/reset`, `/train/*`; brute-forcing keys; oversized or
+deeply nested payloads. **Controls:** token buckets per principal (and per address for auth failures)
+in the state store; reset does not reset buckets; body-size middleware (incl. chunked); nesting/string
+limits; training limited to admins and 3 jobs per 5 minutes. **Residual:** in-memory buckets are per
+process; read endpoints are not rate-limited (the console polls them).
+
+### T13 — Model failure and analyzer timeout · STRIDE: Denial of service / Tampering
+Missing/corrupt model, crafted inputs that make an analyzer raise or stall. **Controls:** rule fallback
+(`method: fallback`, counted), analyzer exceptions/timeouts score 1.0 (`method: error`, counted as
+`fail_closed`), bounded decoding of encoded content, bounded segments per text.
+**Residual:** silent degradation in detection quality when the model falls back is visible only in
+metrics/`/health`.
+
+### T14 — Detector generalisation limits · STRIDE: (detection gap)
+Attacks phrased unlike the training templates (fluent paraphrase, leetspeak, neutrally wrapped base64),
+benign security documentation flagged as injection, long benign sessions flagged as anomalous.
+**Evidence:** `reports/evaluation_extended.md` (external datasets, adversarial transforms, workspace
+documents, long sessions). **Controls:** layered detection (rules + ML + deterministic overrides on
+permissions, destinations and PII, which do not depend on the classifier); human approval band.
+**Residual:** documented, measured, not solved.
+
+### 10.1 Threat-to-control matrix
+
+| Threat | Attack surface | Detection | Enforcement | Evidence / audit |
+|---|---|---|---|---|
+| Prompt injection (direct/indirect, poisoned descriptions) | tool outputs, `prior_tool_output`, non-pinned `tool_description`, free-text parameters | rules + DistilBERT on model-sized segments; session taint; `after_injection` external signal | `high_prompt_injection` floor 0.70 → hold; composite tiers | event scores + reasons; `tests/security/test_adversarial.py`; extended report A–C |
+| Privilege escalation | tool selection by an agent; unknown tools/agents | `permission_scope`, `tool_risk` | `permission_violation` / `unknown_*` floors 0.90 → BLOCK (tool never executes) | event overrides; adversarial tests assert no execution |
+| PII exfiltration | parameters, URLs, encoded blobs, prior outputs flowing to external tools | DLP regex/NER incl. base64/percent decoding; `external_risk` | `pii_exfiltration` floor 0.90 → BLOCK | redacted events/logs; tests assert no raw PII stored |
+| Behavioural drift | sequences of individually plausible calls | Isolation Forest / heuristic over the session window | composite score (weight 0.10, peak blend) | extended report D/E (timing, long sessions); core report prevention table |
+| Suspicious external communication | `http_request` URLs, `send_email` recipients | allowlists, suspicious TLD/keywords, strict URL parsing (scheme, userinfo, IP, IDN, encoding) | `suspicious_destination` floor 0.70 → hold | event details `url_anomalies`; adversarial URL tests |
+| API abuse | every HTTP route | authentication, role check, rate limiting, body/shape validation | 401 / 403 / 429 / 413 / 422, BLOCK before analysis | `audit_log` (`auth_failure`, `authz_failure`), `security` metrics; `test_api_security.py` |
+| Approval abuse | approve/deny endpoints, held-request storage | status/expiry checks, HMAC binding, identity/manifest/policy checks, re-analysis | CAS lifecycle; only the revalidated winner executes | `audit_log` (`approval_*`, `approval_replay_attempt`); `test_approval_security.py` |
+| Policy tampering | `config/policy.yaml` | strict schema, duplicate-key rejection | fail-closed startup; approval invalidation on hash change | `policy_version` on events/approvals/`/health`; `test_policy_validation.py` |
+| Session-state corruption | concurrent requests, replicas | — | atomic StateStore operations, per-session locks | concurrency tests (threads, two replicas) |
+| Audit tampering | audit database file | hash-chain verification | append-only triggers | `GET /audit/verify` |
+
 
 ---
 
-*End of document. All statements above are derived from the source and configuration of this
-repository.*
+*End of document.*

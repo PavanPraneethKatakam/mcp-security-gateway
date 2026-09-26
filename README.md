@@ -17,6 +17,9 @@ Core properties (all visible in the source):
 * **Human-in-the-loop**: scores in the approval band are held in an approval queue rather than executed.
 * **Everything security-relevant is configuration** (`config/policy.yaml`): tool registry, agent capability manifests, weights, thresholds, override floors, allowlists and limits.
 * Ships both as an in-process library (`build_gateway`) and as a FastAPI service (`app/main.py`, default `http://127.0.0.1:8000`).
+* **The gateway protects itself too** (2026-09 hardening): API-key authentication with `viewer` / `operator` / `admin` / `agent` roles, agent identity bound to the credential, per-principal rate limits, request-size limits, strict fail-closed policy validation with a policy version/hash on every decision, append-only hash-chained audit tables, and approvals that are HMAC-bound, atomic and **revalidated before execution**. Local development is unchanged: loopback requests work without a key (`GATEWAY_ENV=development`).
+
+Security documentation: [`docs/security-model.md`](docs/security-model.md) · [`docs/approval-security.md`](docs/approval-security.md) · [`docs/threat-model.md`](docs/threat-model.md) · [`docs/evaluation-methodology.md`](docs/evaluation-methodology.md) · [`docs/deployment.md`](docs/deployment.md).
 
 Detection can be run **rule-only** (`GATEWAY_DETECTION_MODE=rules`) or **ML-enhanced** (`GATEWAY_DETECTION_MODE=ml`), and the evaluation report compares the two.
 
@@ -111,7 +114,7 @@ With the shipped thresholds, exactly `0.30` is `ALLOW_AND_LOG`, `0.70` is `HUMAN
 
 ### Approvals (`app/gateway/approval.py`)
 
-`HUMAN_APPROVAL_REQUIRED` calls are held with TTL **900 s**. The record exposes only **redacted** parameters; the raw request is kept in process memory only and dropped on approve/deny/expire. Statuses: `PENDING`, `APPROVED`, `DENIED`, `EXPIRED` (lazy expiry). Approval re-executes the raw request; denial never does.
+`HUMAN_APPROVAL_REQUIRED` calls are held with TTL **900 s**. Each hold creates an immutable `ApprovalRecord` bound to the exact request by an HMAC (`request_hash`) and to the policy by `policy_version`/`policy_hash`; it exposes only **redacted** parameters, while the raw request is stored encrypted and deleted on resolution/expiry. Statuses `PENDING → APPROVED | DENIED | EXPIRED` change only through atomic compare-and-set transitions (no double approval, also across replicas). Approval **revalidates** before executing — hash, identity, manifest, policy version and a full re-analysis — and executes exactly once; denial never executes. Every step is audited. Details: [`docs/approval-security.md`](docs/approval-security.md).
 
 ### MCP sandbox tools (`app/mcp/server.py`, `app/mcp/client.py`)
 
@@ -136,12 +139,14 @@ A Streamlit UI that reads the gateway API (`GATEWAY_API_URL`): events, decisions
 Developed on **Python 3.14**.
 
 ```bash
-python -m venv .venv && pip install -r requirements.txt
+python -m venv .venv && pip install -r requirements.txt   # or the exact environment: requirements.lock
 python scripts/setup.py                 # base setup
 python scripts/setup.py --with-injection  # also fetch the external injection dataset / injection extras
 ```
 
-Docker files exist (`docker compose up --build`), but were **NOT tested in this environment**.
+`requirements.lock` pins the exact environment the reported results were produced with (Python 3.14, macOS arm64).
+
+Docker files exist (`docker compose up --build`) and were reviewed/corrected, but Docker was not available in this environment, so they were **NOT built or run**. See [`docs/deployment.md`](docs/deployment.md).
 
 ---
 
@@ -163,6 +168,15 @@ Copy `.env.example` to `.env` and adjust. Every setting is optional; defaults wo
 | `GATEWAY_OTEL_EXPORTER_ENDPOINT` | Optional OTLP/HTTP collector (e.g. `http://localhost:4318/v1/traces`). Unset runs without one. |
 | `GATEWAY_OTEL_CONSOLE` | `false`. |
 | `GATEWAY_API_URL` | Where agents (HTTP mode) and the dashboard reach the API: `http://127.0.0.1:8000`. |
+| `GATEWAY_ENV` | `development` (default: loopback requests without a key act as `local-dev`) or `production` (keys, secret and shared state required; startup fails closed otherwise). |
+| `GATEWAY_API_KEYS` / `GATEWAY_API_KEYS_FILE` | API keys as `name:role:sha256[:agent_id[:expires_unix]]` (digests only; generate with `python scripts/create_api_key.py`). |
+| `GATEWAY_DEV_LOCAL_ROLE` | Role of the development loopback principal: `admin` (default), `operator`, `viewer`, `none`. |
+| `GATEWAY_DEV_TRUSTED_CIDRS` | Development only: extra networks treated like loopback (e.g. Docker bridge). |
+| `GATEWAY_STATE_BACKEND` / `GATEWAY_STATE_DB_PATH` | `memory` (default, single process) or `sqlite` (shared, atomic; required in production). |
+| `GATEWAY_APPROVAL_SECRET` | HMAC/encryption secret for held requests (≥ 32 chars; required in production, shared by replicas). |
+| `GATEWAY_API_TOKEN` | Bearer token that agents (HTTP mode), `scripts/demo.py --api` and the Streamlit dashboard send. |
+| `GATEWAY_INJECTION_CACHE_SIZE` | LRU cache of classifier results per text segment (default 2048; 0 disables). |
+| `GATEWAY_PARALLEL_ANALYZERS` | Run independent analyzers concurrently (default `true`; results are identical either way). |
 
 Additional settings supported by `app/config.py`: `GATEWAY_DATASETS_DIR`, `GATEWAY_REPORTS_DIR`, `GATEWAY_INJECTION_BASE_MODEL` (default `distilbert-base-uncased`).
 
@@ -237,6 +251,8 @@ uvicorn app.main:app --reload
 Serves the FastAPI app on `http://127.0.0.1:8000`. To run the gateway with the rule-only baseline instead of ML, set `GATEWAY_DETECTION_MODE=rules` before starting (`GATEWAY_DETECTION_MODE=ml|rules`).
 
 Key routes: `GET /health`, `POST /tool-call`, `POST /evaluate` (dry run, no execution/storage/learning), `GET /events`, `GET /events/{event_id}`, `GET /risk/explain/{event_id}`, `GET /metrics`, `GET /approvals`, `POST /approvals/{id}/approve|/deny`, `GET /scenarios`, `POST /scenarios/{name}`, `POST /admin/reset`.
+
+Every route except `/healthz`, `/ui/` and `/` requires a role; in development the local browser and scripts on loopback are authenticated automatically as `local-dev`. New read-only routes: `GET /audit/log`, `GET /audit/verify` (hash-chain check), `GET /evaluation/summary`. See [`docs/security-model.md`](docs/security-model.md) for the role matrix and rate limits.
 
 For an embedded deployment, `build_gateway(...)` builds the same pipeline in-process without any HTTP service.
 
@@ -315,15 +331,19 @@ pytest -q
 ## 14. Running evaluations
 
 ```bash
-python scripts/evaluate.py [--limit N]
+python scripts/evaluate.py [--limit N] [--core-only]    # core + extended evaluation
+python scripts/benchmark_latency.py --per-type 20        # latency ablations
 ```
 
 Generates:
 
-* `reports/evaluation.json`
-* `reports/evaluation.csv`
-* `reports/evaluation.md`
+* `reports/evaluation.{json,csv,md}` — rule-only vs ML gateway, classifier, anomaly detector, prevention
+* `reports/evaluation_extended.{json,md}` — external datasets (deepset, Gandalf, jailbreak), adversarial transforms, workspace documents, anomaly timing / window sweep / long sessions, Markov baseline
+* `reports/latency.{json,md}` — stage timings and ablations
 * `reports/figures/*.png`
+* `reports/baseline/` — the report of the original code before the hardening pass
+
+Methodology: [`docs/evaluation-methodology.md`](docs/evaluation-methodology.md).
 
 Every number in the report is computed by the run — nothing is hand-entered. This run used `gateway_traces: 1000`, `decision_threshold_components: 0.5`, policy `config/policy.yaml`, and flagged a trace when a call (or, for benign traces, any call) was held for `HUMAN_APPROVAL_REQUIRED` or `BLOCK`.
 
@@ -573,21 +593,23 @@ Detection rate by anomalous pattern:
 
 ## 19. Limitations
 
-* **Synthetic data.** Training corpora are generated (`python scripts/generate_data.py`), not collected from real agent traffic. The held-out split is family-level, which is good practice, but families are still synthetic.
-* **The classifier is trained largely on synthetic templates**, so generalisation to real attacks is limited — visible in the drop from synthetic recall 1.000 to external deepset recall 0.633. **An earlier iteration with too few benign templates flagged every benign trace**; this was fixed by expanding the benign families.
-* **`user_task` is not scanned by design.** The injection analyzer deliberately ignores `context.user_task` because it originates from the trusted principal; injections arriving through that channel are out of scope.
-* **Sessions are single-process and in-memory.** Session state (history, injection taint) and the approval queue live in the gateway process; there is no shared store.
-* **Tools are simulated.** Email is recorded in an outbox and never delivered; the shell is a simulated allowlisted sandbox. No real exfiltration or execution is possible, so runtime effects cannot be measured.
-* **No authentication on the API.** The FastAPI application adds no authn/authz, TLS or rate-limiting middleware — including on `/approvals/*` and `/admin/reset`.
-* **Docker is untested here.** `docker compose up --build` and the Docker files exist, but were **NOT tested in this environment**.
+* **Synthetic data.** Training corpora are generated (`python scripts/generate_data.py`), not collected from real agent traffic. The held-out split is family-level, but families are still synthetic; in-distribution numbers are optimistic.
+* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf); fluent paraphrases, leetspeak and neutrally wrapped base64 evade it; obfuscated *benign* text and benign security documentation raise false positives. See `reports/evaluation_extended.md` and the strict `xfail` tests that keep these visible.
+* **Long sessions.** The anomaly detector's low FPR on short sequences does not transfer to long benign sessions; re-training with long sessions trades that for more first-call alarms (reported, not solved).
+* **Behavioural prevention is partial.** Anomalous-behaviour attacks are usually detected, but some attack calls may execute before the first intervention (core report, prevention table).
+* **`user_task` is not scanned by design** (trusted principal channel).
+* **Tools are simulated.** Email goes to an outbox; the shell is a simulated allowlisted sandbox.
+* **Development mode trusts loopback clients.** Production mode requires keys; the frozen web console sends no credentials, so in production it needs an authenticating reverse proxy.
+* **Shared state is SQLite.** Multi-process/replica safety is implemented for a shared file on one host or volume; a network store (Redis) is not implemented.
+* **Docker was not built or run** in this environment (no Docker available); the files were reviewed and corrected only.
+* **Not production-ready.** The evidence supports a well-tested research prototype, not a production security product.
 
 ---
 
 ## 20. Future work
 
-* Extend the benign and attack corpora beyond synthetic templates (more families, real-world injection text) and re-measure the synthetic-to-external recall gap.
-* Improve external-set recall for the prompt-injection classifier (currently 0.633 at FPR 0.000) without raising the 0.030 benign-trace FPR of the ML-enhanced gateway.
-* Reduce the ~85 ms mean latency added by ML, e.g. batched or cached inference, or running the ML dimensions asynchronously where policy permits.
-* Replace in-memory session state and the in-memory approval queue with a shared store so the gateway can run multi-replica.
-* Test and harden the Docker deployment; add authentication/authorisation in front of the API, especially `/approvals/*` and `/admin/reset`.
-* Continue moving enforcement knobs into `config/policy.yaml` (thresholds, override floors, allowlists) so policy changes never require code changes, and add a second, independent anomaly family for the patterns where the heuristic scores lowest (`exfil_chain`, `privilege_probe`).
+* Retrain the classifier with benign security-documentation families and paraphrase-style attacks; re-measure every external benchmark (never train on them).
+* Model anomaly windows by context length (or exclude sub-minimal windows) to fix long-session false alarms without first-call alarms.
+* A Redis-backed `StateStore` (atomic `SET NX`/Lua CAS) for multi-host deployments.
+* SSO/token support in the web console for production; key rotation workflow.
+* Build and test the Docker deployment on a machine with Docker.

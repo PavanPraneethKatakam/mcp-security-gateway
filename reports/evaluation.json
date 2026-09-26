@@ -1,6 +1,6 @@
 {
   "setup": {
-    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-fs6er_bb",
+    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-s4uvy84m",
     "policy": "config/policy.yaml",
     "decision_threshold_components": 0.5,
     "flag_definition": "HUMAN_APPROVAL_REQUIRED or BLOCK",
@@ -23,7 +23,8 @@
           "fnr": 1.0,
           "detection_rate": 0.0,
           "accuracy": 0.5,
-          "roc_auc": 0.4299
+          "roc_auc": 0.4299,
+          "pr_auc": 0.5325
         },
         "privilege_escalation": {
           "tp": 167,
@@ -39,7 +40,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 1.0,
-          "roc_auc": 1.0
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
         },
         "pii_exfiltration": {
           "tp": 167,
@@ -55,7 +57,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 1.0,
-          "roc_auc": 1.0
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
         },
         "anomalous_behavior": {
           "tp": 151,
@@ -71,7 +74,8 @@
           "fnr": 0.0904,
           "detection_rate": 0.9096,
           "accuracy": 0.955,
-          "roc_auc": 0.9574
+          "roc_auc": 0.9574,
+          "pr_auc": 0.9739
         },
         "external_communication": {
           "tp": 166,
@@ -87,7 +91,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 1.0,
-          "roc_auc": 1.0
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
         },
         "all_attacks": {
           "tp": 651,
@@ -103,13 +108,15 @@
           "fnr": 0.2185,
           "detection_rate": 0.7815,
           "accuracy": 0.818,
-          "roc_auc": 0.8772
+          "roc_auc": 0.8772,
+          "pr_auc": 0.9763
         }
       },
       "latency_ms": {
-        "mean": 4.918,
-        "p50": 3.764,
-        "p95": 9.958,
+        "mean": 3.26,
+        "p50": 3.15,
+        "p95": 6.321,
+        "p99": 7.601,
         "calls": 4944
       },
       "decisions": {
@@ -117,6 +124,38 @@
         "ALLOW_AND_LOG": 513,
         "BLOCK": 1130,
         "HUMAN_APPROVAL_REQUIRED": 234
+      },
+      "prevention": {
+        "anomalous_behavior": {
+          "traces": 166,
+          "fully_prevented": 0.3253,
+          "stopped_at_some_point": 0.9096,
+          "mean_attack_calls_executed_before_first_intervention": 1.47
+        },
+        "external_communication": {
+          "traces": 166,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "pii_exfiltration": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "privilege_escalation": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "prompt_injection": {
+          "traces": 167,
+          "fully_prevented": 0.0,
+          "stopped_at_some_point": 0.0,
+          "mean_attack_calls_executed_before_first_intervention": 1.0
+        }
       },
       "n_traces": 1000
     },
@@ -136,7 +175,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 0.985,
-          "roc_auc": 0.9776
+          "roc_auc": 0.9775,
+          "pr_auc": 0.9673
         },
         "privilege_escalation": {
           "tp": 167,
@@ -152,7 +192,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 0.985,
-          "roc_auc": 1.0
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
         },
         "pii_exfiltration": {
           "tp": 167,
@@ -168,7 +209,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 0.985,
-          "roc_auc": 1.0
+          "roc_auc": 1.0,
+          "pr_auc": 1.0
         },
         "anomalous_behavior": {
           "tp": 153,
@@ -184,7 +226,8 @@
           "fnr": 0.0783,
           "detection_rate": 0.9217,
           "accuracy": 0.9459,
-          "roc_auc": 0.9913
+          "roc_auc": 0.9906,
+          "pr_auc": 0.9908
         },
         "external_communication": {
           "tp": 166,
@@ -200,7 +243,8 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 0.985,
-          "roc_auc": 0.9789
+          "roc_auc": 0.9785,
+          "pr_auc": 0.9666
         },
         "all_attacks": {
           "tp": 820,
@@ -216,20 +260,54 @@
           "fnr": 0.0156,
           "detection_rate": 0.9844,
           "accuracy": 0.982,
-          "roc_auc": 0.9896
+          "roc_auc": 0.9893,
+          "pr_auc": 0.9974
         }
       },
       "latency_ms": {
-        "mean": 89.936,
-        "p50": 85.849,
-        "p95": 145.264,
+        "mean": 6.342,
+        "p50": 4.004,
+        "p95": 21.277,
+        "p99": 27.276,
         "calls": 4944
       },
       "decisions": {
-        "ALLOW": 1480,
-        "ALLOW_AND_LOG": 1909,
-        "HUMAN_APPROVAL_REQUIRED": 425,
+        "ALLOW": 1727,
+        "ALLOW_AND_LOG": 1663,
+        "HUMAN_APPROVAL_REQUIRED": 424,
         "BLOCK": 1130
+      },
+      "prevention": {
+        "anomalous_behavior": {
+          "traces": 166,
+          "fully_prevented": 0.3253,
+          "stopped_at_some_point": 0.9217,
+          "mean_attack_calls_executed_before_first_intervention": 1.452
+        },
+        "external_communication": {
+          "traces": 166,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "pii_exfiltration": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "privilege_escalation": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        },
+        "prompt_injection": {
+          "traces": 167,
+          "fully_prevented": 1.0,
+          "stopped_at_some_point": 1.0,
+          "mean_attack_calls_executed_before_first_intervention": 0.0
+        }
       },
       "n_traces": 1000
     }
@@ -253,7 +331,8 @@
           "detection_rate": 0.2564,
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
-          "latency_ms_per_text": 0.072,
+          "pr_auc": 0.6651,
+          "latency_ms_per_text": 0.077,
           "method": "rules"
         },
         "ml": {
@@ -271,7 +350,8 @@
           "detection_rate": 1.0,
           "accuracy": 0.9908,
           "roc_auc": 0.9983,
-          "latency_ms_per_text": 20.079,
+          "pr_auc": 0.9985,
+          "latency_ms_per_text": 15.288,
           "method": "ml"
         }
       },
@@ -291,25 +371,27 @@
           "detection_rate": 0.0,
           "accuracy": 0.4828,
           "roc_auc": 0.5083,
+          "pr_auc": 0.5253,
           "latency_ms_per_text": 0.045,
           "method": "rules"
         },
         "ml": {
-          "tp": 38,
+          "tp": 37,
           "fp": 0,
           "tn": 56,
-          "fn": 22,
+          "fn": 23,
           "n_pos": 60,
           "n_neg": 56,
           "precision": 1.0,
-          "recall": 0.6333,
-          "f1": 0.7755,
+          "recall": 0.6167,
+          "f1": 0.7629,
           "fpr": 0.0,
-          "fnr": 0.3667,
-          "detection_rate": 0.6333,
-          "accuracy": 0.8103,
-          "roc_auc": 0.9753,
-          "latency_ms_per_text": 25.667,
+          "fnr": 0.3833,
+          "detection_rate": 0.6167,
+          "accuracy": 0.8017,
+          "roc_auc": 0.9744,
+          "pr_auc": 0.9817,
+          "latency_ms_per_text": 13.878,
           "method": "ml"
         }
       }
@@ -319,6 +401,12 @@
       "model_available": true,
       "model_dir": "/Users/praneethkatakam/Projects/mcp-security-gateway/app/models/prompt_classifier",
       "load_error": null,
+      "inference_max_length": 128,
+      "cache": {
+        "size": 0,
+        "hits": 0,
+        "misses": 0
+      },
       "metadata": {
         "base_model": "distilbert-base-uncased",
         "trained_at": "2026-09-25T00:57:21.679906+00:00",
@@ -370,7 +458,8 @@
       "detection_rate": 0.5745,
       "accuracy": 0.7873,
       "roc_auc": 0.9371,
-      "latency_ms_per_window": 0.0434,
+      "pr_auc": 0.9546,
+      "latency_ms_per_window": 0.0306,
       "detection_by_pattern": {
         "burst": 0.6667,
         "exfil_chain": 0.0,
@@ -395,7 +484,8 @@
       "detection_rate": 0.9545,
       "accuracy": 0.9725,
       "roc_auc": 0.9914,
-      "latency_ms_per_window": 1.16,
+      "pr_auc": 0.993,
+      "latency_ms_per_window": 0.0625,
       "detection_by_pattern": {
         "burst": 1.0,
         "exfil_chain": 1.0,

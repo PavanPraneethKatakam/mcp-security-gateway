@@ -148,6 +148,8 @@ class Authenticator:
         self.keys = parse_keys(settings.api_keys, settings.api_keys_file)
         self.production = settings.is_production
         self.dev_role = None if (self.production or settings.dev_local_role == "none") else settings.dev_local_role
+        self.dev_networks = [] if self.production else [
+            ipaddress.ip_network(c.strip(), strict=False) for c in settings.dev_trusted_cidrs.split(",") if c.strip()]
         if self.production and not self.keys:
             raise RuntimeError("production mode requires at least one API key (GATEWAY_API_KEYS or GATEWAY_API_KEYS_FILE)")
 
@@ -156,12 +158,20 @@ class Authenticator:
         return "production" if self.production else ("development (loopback principal: %s)" % self.dev_role
                                                      if self.dev_role else "development (no dev principal)")
 
+    def _in_dev_network(self, host: str | None) -> bool:
+        try:
+            addr = ipaddress.ip_address(host or "")
+        except ValueError:
+            return False
+        return any(addr in net for net in self.dev_networks)
+
     def authenticate(self, request: Request) -> Principal:
         header = request.headers.get("authorization")
         if header is None:
             # The dev principal is only for direct loopback clients; a proxied request (X-Forwarded-For
             # present) is never treated as local.
-            if (self.dev_role and _is_loopback(request.client.host if request.client else None)
+            host = request.client.host if request.client else None
+            if (self.dev_role and (_is_loopback(host) or self._in_dev_network(host))
                     and "x-forwarded-for" not in request.headers):
                 return Principal("local-dev", self.dev_role, via="dev_local")
             raise AuthError(401, "missing credentials")

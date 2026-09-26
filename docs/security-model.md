@@ -1,0 +1,165 @@
+# Security model
+
+How the gateway protects itself and its callers: identity, authorization, abuse limits, the policy
+control plane, fail-closed behaviour, state and audit. The detection pipeline (six analyzers,
+scoring, decisions) is described in `docs/architecture.md`; the human-approval path in
+`docs/approval-security.md`; attacks and residual risk in `docs/threat-model.md`.
+
+Status legend: **IMPLEMENTED** · **EVALUATED** · **LIMITATION**.
+
+## 1. Environments — IMPLEMENTED
+
+`GATEWAY_ENV` selects `development` (default) or `production`.
+
+| Behaviour | development | production |
+|---|---|---|
+| Unauthenticated loopback requests | allowed as principal `local-dev` with `GATEWAY_DEV_LOCAL_ROLE` (default `admin`) so `uvicorn app.main:app --reload` + the web console work unchanged | refused (401) |
+| `GATEWAY_DEV_TRUSTED_CIDRS` | extra networks treated like loopback (e.g. Docker bridge) | ignored |
+| API keys | optional | **required** — startup fails without at least one |
+| `GATEWAY_APPROVAL_SECRET` | random per process if unset | **required**, ≥ 32 characters, shared by replicas |
+| `GATEWAY_STATE_BACKEND=memory` | allowed | **refused** — use `sqlite` |
+
+A request that carries an `Authorization` header is always verified; a wrong key never falls back
+to the development principal. A request with `X-Forwarded-For` is never treated as local.
+
+## 2. Authentication — IMPLEMENTED
+
+- Bearer API keys: `Authorization: Bearer <key>`. Keys are random 256-bit tokens from
+  `python scripts/create_api_key.py --name NAME --role ROLE [--agent-id ID] [--days N]`, printed once.
+- The gateway stores **only SHA-256 digests** (`GATEWAY_API_KEYS=name:role:sha256[:agent_id[:expires_unix]]`
+  and/or `GATEWAY_API_KEYS_FILE`, a JSON list). Plaintext keys in configuration are rejected at startup.
+  A fast hash is appropriate for random high-entropy tokens; slow password hashing (bcrypt/argon2)
+  is for low-entropy human passwords, which this API does not accept.
+- Lookup compares digests with `hmac.compare_digest` and always scans every configured key.
+- Optional expiry per key (`expired credentials` → 401).
+- Malformed headers (wrong scheme, empty/oversized/illegal-character tokens, extra fields) → 401 with
+  `WWW-Authenticate: Bearer`.
+- Failures are counted (`security.auth_failure`), throttled per client address (`rate_limits.auth_failures`)
+  and written to the audit log with the reason, path and client — **never the credential**.
+
+## 3. Authorization — IMPLEMENTED
+
+Roles: `viewer < operator < admin` (hierarchical) and `agent` (separate).
+
+| Route | viewer | operator | admin | agent |
+|---|---|---|---|---|
+| `GET /healthz`, `GET /ui/`, `GET /` | public | public | public | public |
+| `GET /health /events /events/{id} /risk/explain/{id} /metrics /approvals /scenarios /audit/log /audit/verify /evaluation/summary /train/{job}` | ✓ | ✓ | ✓ | – |
+| `POST /tool-call`, `POST /evaluate` | – | ✓ | ✓ | ✓ |
+| `POST /approvals/{id}/approve`, `/deny`, `POST /scenarios/{name}` | – | ✓ | ✓ | – |
+| `POST /admin/reset`, `POST /train/anomaly`, `POST /train/injection` | – | – | ✓ | – |
+
+- **Agent identity comes from the credential.** An `agent` key bound to `agent_id` may only submit calls
+  as that agent (403 otherwise); if the body omits `agent_id` it is filled from the key. Capabilities
+  always come from `config/policy.yaml`, never from the request.
+- **Attribution.** Every event records `submitted_by` (the authenticated principal); approvals record
+  `decided_by` = the principal. Authorization failures are audited (`authz_failure`).
+
+## 4. Rate limiting — IMPLEMENTED
+
+Token buckets in the state store (`StateStore.take_token`), configured in `policy.yaml → rate_limits`,
+keyed by principal (and by client address for `auth_failures`):
+
+| Group | Routes | Shipped limit |
+|---|---|---|
+| `tool_call` | `POST /tool-call` | 600 / 60 s |
+| `evaluate` | `POST /evaluate` | 600 / 60 s |
+| `approvals` | approve / deny | 60 / 60 s |
+| `scenarios` | `POST /scenarios/{name}` | 60 / 60 s |
+| `admin` | `POST /admin/reset` | 10 / 60 s |
+| `train` | `POST /train/*` | 3 / 300 s |
+| `auth_failures` | any failed authentication | 20 / 60 s per client |
+
+Exceeding a bucket returns **429** with `Retry-After`. Read endpoints (the console polls every 3 s)
+are not rate-limited. `POST /admin/reset` does **not** reset rate-limit buckets — a reset must not
+reset its own limit (a bug found and fixed by the test suite).
+
+**LIMITATION** — with the in-memory backend buckets are per process; with SQLite they are shared by
+every process using the same file.
+
+## 5. Request limits and input validation — IMPLEMENTED
+
+- Body size: `2 × limits.max_payload_bytes` enforced in ASGI middleware *before* parsing, including
+  chunked bodies without `Content-Length` (read at most the limit, then 413).
+- Per request (`SecurityGateway._validate`): tool name `^[a-z][a-z0-9_]{0,63}$`; agent, session and
+  request ids from a safe character set; serialized size ≤ `max_payload_bytes`; nesting depth ≤
+  `max_nesting_depth`; every string ≤ `max_string_length`; finite timestamps. Failure → `BLOCK`
+  before analysis, recorded with parameters replaced by `{"_redacted": "rejected request"}`.
+- Pydantic schema errors → 422 with `"decision": "BLOCK"`; nothing executes.
+- Duplicate `request_id` within `duplicate_window_seconds` is claimed atomically in the state store:
+  the original decision is returned without re-executing; a duplicate that arrives while the original
+  is in flight gets `BLOCK` ("in flight; not executed").
+- Response headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on data routes.
+
+## 6. The policy is a control plane — IMPLEMENTED
+
+`config/policy.yaml` is validated by `PolicySchema` (`app/config.py`) before the gateway exists:
+
+- unknown keys anywhere, wrong types, NaN, out-of-range values → rejected
+- exactly the six weight dimensions, non-negative, positive sum; `0 < log < approval < block ≤ 1`
+- tools: valid names/permissions/categories, `base_risk ∈ [0,1]`
+- manifests: only registered tools, unique entries, every allowed tool's `required_permissions` held,
+  no external tool unless `external_communication: true`
+- **safety invariants**: `permission_violation`, `unknown_agent`, `unknown_tool` overrides cannot be
+  disabled and their floors (and `pii_exfiltration`'s) must be ≥ the approval threshold;
+  `unknown_tool_risk` ≥ approval threshold
+- allowlists normalised (lower-case, trailing dot, `*.` prefix, duplicates) with author order kept
+- rate limits for exactly the defined groups; limits/timeouts in safe ranges
+- YAML: safe loader only (no Python tags), **duplicate keys rejected**, top level must be a mapping
+
+A malformed policy raises `PolicyError` and the API does not start (fail closed). The validated policy
+has a stable `policy_hash` (SHA-256 of canonical JSON) and `policy_version` (`version+hash[:12]`),
+recorded on every event, approval and `/health`.
+
+## 7. Fail-closed summary — IMPLEMENTED
+
+| Condition | Result |
+|---|---|
+| malformed / oversized / deeply nested request, invalid identifiers | BLOCK before analysis |
+| unknown tool / unknown or missing agent / tool outside manifest | permission score 1.0 + override floor 0.90 → BLOCK |
+| analyzer exception or timeout (`limits.analyzer_timeout_seconds`) | that dimension scores 1.0, method `error`, counted as `fail_closed` |
+| ML model missing or corrupt | analyzer falls back to rules (`method: fallback`, counted as `model_failure`) |
+| obfuscated or malformed destination URL | treated as suspicious → override floor 0.70 |
+| approval whose request, identity or policy changed, or that now scores BLOCK | not executed |
+| undecryptable held request | not executed |
+| invalid policy / production without keys, secret or shared state | service does not start |
+
+## 8. State — IMPLEMENTED
+
+`StateStore` (`app/gateway/state.py`) holds sessions (history, injection taint), approvals and their
+encrypted raw requests, duplicate-request claims and rate-limit buckets. Backends:
+`InMemoryStateStore` (development, single process) and `SQLiteStateStore` (WAL; every
+read-modify-write in `BEGIN IMMEDIATE`; approval transitions are CAS updates). Session updates are
+atomic merges (append history entry, decay/raise taint), so concurrent calls from several processes
+cannot lose history. Calls in one session are serialised within a process; different sessions run
+concurrently.
+
+**LIMITATION** — a network store (Redis) is not implemented; SQLite requires a shared file (one host
+or a shared volume). Across processes, the anomaly analysis of two *simultaneous* calls in the same
+session may each see the history before the other's entry (both entries are recorded).
+
+## 9. Audit and telemetry — IMPLEMENTED
+
+- `events` (one immutable row per decision), `event_annotations` (append-only facts learned later,
+  merged on read) and `audit_log` (approval lifecycle, replay attempts, revalidation failures, auth and
+  authz failures, resets, training) — SQLite triggers reject UPDATE/DELETE; each table is SHA-256
+  hash-chained; `GET /audit/verify` recomputes the chains. Reset drops and recreates the tables.
+- Metrics (`GET /metrics`): decision/tool/agent counts, total/analyzer/model-inference latency
+  (mean/p50/p95/p99), `security` counters (`auth_failure`, `authz_failure`, `rate_limited[:group]`,
+  `approval_*`, `approval_replay_attempt`, `fail_closed`, `model_failure`, `policy_violation`,
+  `duplicate_request`, `payload_too_large`, `malformed_request`), override frequency, audit counts,
+  policy version. Security counters are mirrored to the OpenTelemetry meter `gateway.security_events`.
+- Detection rate / false-positive rate by category need labelled data; they are produced by
+  `python scripts/evaluate.py` and exposed read-only at `GET /evaluation/summary`.
+- Redaction: event parameters, decision logs and approval records are redacted by the DLP detector
+  (including base64 / percent-encoded PII); credentials are never logged.
+
+## 10. The web console under authentication
+
+The console (`dashboard/web/index.html`) is frozen and sends no credentials. It works unchanged in
+development (loopback, or `GATEWAY_DEV_TRUSTED_CIDRS` for Docker).
+
+**LIMITATION** — in production the console needs a reverse proxy that authenticates the operator and
+injects `Authorization: Bearer <operator key>`, or a future UI change to send a token. The API itself
+never trusts the console.

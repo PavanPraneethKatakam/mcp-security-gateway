@@ -48,6 +48,8 @@ import streamlit as st
 
 API_BASE: str = os.environ.get("GATEWAY_API_URL", "http://127.0.0.1:8000").rstrip("/")
 HTTP_TIMEOUT: float = 30.0
+#: Bearer token for the gateway API (required when the API is not in local development mode).
+API_TOKEN: str | None = os.environ.get("GATEWAY_API_TOKEN") or None
 
 #: The six analyzer dimensions, in ``app.mcp.schemas.DIMENSIONS`` order.
 DIMENSIONS: tuple[str, ...] = (
@@ -250,7 +252,8 @@ def api_request(
     """
     url = f"{API_BASE}{path}"
     try:
-        with httpx.Client(timeout=HTTP_TIMEOUT) as client:
+        headers = {"Authorization": f"Bearer {API_TOKEN}"} if API_TOKEN else None
+        with httpx.Client(timeout=HTTP_TIMEOUT, headers=headers) as client:
             response = client.request(method, url, params=params, json=payload)
     except httpx.HTTPError as exc:
         raise GatewayError(
