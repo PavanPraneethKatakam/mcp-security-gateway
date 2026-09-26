@@ -20,7 +20,7 @@
 }
 
 (common) {
-	tls internal
+	tls {$CADDY_TLS:internal}   # internal = local CA (testing); an e-mail address = Let's Encrypt (ACME)
 	request_body {
 		max_size 1MB
 	}
