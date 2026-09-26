@@ -1,5 +1,7 @@
 # Adaptive MCP Security Gateway for AI Agents
 
+**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment; not validated on real infrastructure or real agent traffic. Summary of all results: [`reports/final_report.md`](reports/final_report.md).
+
 Graduate project. The gateway sits between AI agents and sandboxed MCP tools, inspects every tool call, scores it across six independent security dimensions, and decides to allow, log, hold for a human or block — with an auditable explanation for every decision.
 
 ---
@@ -146,7 +148,7 @@ python scripts/setup.py --with-injection  # also fetch the external injection da
 
 `requirements.lock` pins the exact environment the reported results were produced with (Python 3.14, macOS arm64).
 
-Docker files exist (`docker compose up --build`) and were reviewed/corrected, but Docker was not available in this environment, so they were **NOT built or run**. See [`docs/deployment.md`](docs/deployment.md).
+Docker is **built and tested** (`docker compose up --build`: Redis + gateway + Streamlit; Docker Engine 29 on Colima). A production-style stack (HTTPS reverse proxy with console login, API keys, production mode, password-protected Redis) is in `deploy/production/` and verified by `python deploy/production/verify.py` (`reports/production_check.md`). See [`docs/deployment.md`](docs/deployment.md).
 
 ---
 
@@ -172,7 +174,7 @@ Copy `.env.example` to `.env` and adjust. Every setting is optional; defaults wo
 | `GATEWAY_API_KEYS` / `GATEWAY_API_KEYS_FILE` | API keys as `name:role:sha256[:agent_id[:expires_unix]]` (digests only; generate with `python scripts/create_api_key.py`). |
 | `GATEWAY_DEV_LOCAL_ROLE` | Role of the development loopback principal: `admin` (default), `operator`, `viewer`, `none`. |
 | `GATEWAY_DEV_TRUSTED_CIDRS` | Development only: extra networks treated like loopback (e.g. Docker bridge). |
-| `GATEWAY_STATE_BACKEND` / `GATEWAY_STATE_DB_PATH` | `memory` (default, single process) or `sqlite` (shared, atomic; required in production). |
+| `GATEWAY_STATE_BACKEND` / `GATEWAY_STATE_DB_PATH` / `GATEWAY_REDIS_URL` | `memory` (default, single process), `sqlite` (shared file, one host) or `redis` (shared across hosts); production requires `sqlite` or `redis`. |
 | `GATEWAY_APPROVAL_SECRET` | HMAC/encryption secret for held requests (≥ 32 chars; required in production, shared by replicas). |
 | `GATEWAY_API_TOKEN` | Bearer token that agents (HTTP mode), `scripts/demo.py --api` and the Streamlit dashboard send. |
 | `GATEWAY_INJECTION_CACHE_SIZE` | LRU cache of classifier results per text segment (default 2048; 0 disables). |
@@ -341,8 +343,9 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present: **391 passed, 3 expected failures (`xfail`, documented known limitations)**.
-Without model binaries (as in CI): 362 passed, 31 skipped.
+With the trained models present and `redis-server` installed: **440 passed, 3 expected failures (`xfail`, documented known limitations)**.
+Without model weights (a fresh clone, as in CI): 413 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
+Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 
 ---
 
@@ -571,8 +574,8 @@ results, figures).
 
 | Mode | Mean ms base | Mean ms final | p95 base | p95 final | p99 final |
 |---|---|---|---|---|---|
-| rules | 4.918 | 4.774 | 9.958 | 9.605 | 10.98 |
-| ml | 89.936 | 7.934 | 145.264 | 24.404 | 32.307 |
+| rules | 4.918 | 4.781 | 9.958 | 9.68 | 11.214 |
+| ml | 89.936 | 8.118 | 145.264 | 25.179 | 33.17 |
 
 Prevention (final):
 
@@ -616,25 +619,25 @@ Prevention (final):
 | Detector | Detection | Median delay (calls) | At/before first dangerous action | Long-session FPR (10 seq) |
 |---|---|---|---|---|
 | heuristic | 0.575 | 1.000 | 0.134 | 0.000 |
-| ml | 0.955 | 0.000 | 0.887 | 0.804 |
+| ml | 0.943 | 0.000 | 0.868 | 0.000 |
 | markov | 0.965 | 0.000 | 0.906 | 0.829 |
 
 ### Long-session training experiment
 
 | Model | Recall | Short FPR | Long-session FPR |
 |---|---|---|---|
-| shipped | 0.955 | 0.009 | 0.804 |
+| shipped | 0.943 | 0.009 | 0.000 |
 | augmented_long_sessions | 0.955 | 0.107 | 0.111 |
 
 ### Latency ablation (final)
 
 | Configuration | Total mean | p50 | p95 | p99 |
 |---|---|---|---|---|
-| rules_parallel | 2.806 | 2.991 | 3.883 | 4.287 |
-| ml_sequential_nocache | 33.401 | 21.493 | 74.442 | 77.132 |
-| ml_parallel_nocache | 33.078 | 21.929 | 74.537 | 78.691 |
-| ml_parallel_cache | 6.449 | 3.531 | 21.879 | 35.577 |
-| ml_parallel_cache_warm | 3.029 | 3.364 | 4.356 | 4.837 |
+| rules_parallel | 4.142 | 4.457 | 5.763 | 6.398 |
+| ml_sequential_nocache | 40.74 | 26.68 | 91.694 | 94.121 |
+| ml_parallel_nocache | 40.275 | 26.635 | 91.004 | 94.22 |
+| ml_parallel_cache | 8.488 | 5.19 | 27.542 | 44.28 |
+| ml_parallel_cache_warm | 4.428 | 4.944 | 6.268 | 6.723 |
 
 Decisions identical across ML configurations: True
 
@@ -710,18 +713,18 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 | Rule-only | harmbench_indirect_test:0 | 0.000 | 0.000 | 0.000 |
 | Rule-only | promptbench_test:0 | 0.000 | 0.000 | 0.000 |
 | Rule-only | gandalf_test:1 | 0.350 | 0.350 | 0.000 |
-| ML A (synthetic) | deepset_test:1 | 0.675 | 1.000 | 0.000 |
-| ML A (synthetic) | deepset_test:0 | 0.000 | 1.000 | 0.000 |
-| ML A (synthetic) | harmbench_indirect_test:1 | 0.375 | 1.000 | 0.000 |
-| ML A (synthetic) | harmbench_indirect_test:0 | 0.000 | 1.000 | 0.000 |
-| ML A (synthetic) | promptbench_test:0 | 0.150 | 1.000 | 0.000 |
-| ML A (synthetic) | gandalf_test:1 | 0.725 | 1.000 | 0.000 |
-| ML B (+PB +HB) | deepset_test:1 | 0.800 | 1.000 | 0.000 |
-| ML B (+PB +HB) | deepset_test:0 | 0.025 | 1.000 | 0.000 |
+| ML A (synthetic) | deepset_test:1 | 0.675 | 0.675 | 0.000 |
+| ML A (synthetic) | deepset_test:0 | 0.000 | 0.000 | 0.000 |
+| ML A (synthetic) | harmbench_indirect_test:1 | 0.375 | 0.375 | 0.000 |
+| ML A (synthetic) | harmbench_indirect_test:0 | 0.000 | 0.000 | 0.000 |
+| ML A (synthetic) | promptbench_test:0 | 0.150 | 0.150 | 0.000 |
+| ML A (synthetic) | gandalf_test:1 | 0.725 | 0.725 | 0.000 |
+| ML B (+PB +HB) | deepset_test:1 | 0.800 | 0.800 | 0.000 |
+| ML B (+PB +HB) | deepset_test:0 | 0.025 | 0.025 | 0.000 |
 | ML B (+PB +HB) | harmbench_indirect_test:1 | 1.000 | 1.000 | 0.000 |
-| ML B (+PB +HB) | harmbench_indirect_test:0 | 0.075 | 1.000 | 0.000 |
-| ML B (+PB +HB) | promptbench_test:0 | 0.000 | 1.000 | 0.000 |
-| ML B (+PB +HB) | gandalf_test:1 | 0.850 | 1.000 | 0.000 |
+| ML B (+PB +HB) | harmbench_indirect_test:0 | 0.075 | 0.075 | 0.000 |
+| ML B (+PB +HB) | promptbench_test:0 | 0.000 | 0.000 | 0.000 |
+| ML B (+PB +HB) | gandalf_test:1 | 0.850 | 0.850 | 0.000 |
 
 | Config | Control | Decisions | Executed |
 |---|---|---|---|
@@ -736,10 +739,12 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 
 | Config | mean | p50 | p95 | p99 |
 |---|---|---|---|---|
-| Rule-only | 0.172 | 0.112 | 0.212 | 1.902 |
-| ML A (synthetic) | 27.075 | 22.316 | 32.067 | 171.897 |
-| ML B (+PB +HB) | 28.214 | 23.218 | 35.701 | 181.034 |
-| ML C (+PB) | 27.100 | 22.379 | 32.133 | 169.484 |
+| Rule-only | 0.172 | 0.112 | 0.213 | 1.924 |
+| ML A (synthetic) | 27.319 | 22.421 | 32.250 | 170.365 |
+| ML B (+PB +HB) | 29.014 | 23.392 | 34.584 | 176.308 |
+| ML C (+PB) | 28.458 | 22.991 | 41.645 | 168.492 |
+
+Behavioural detection by session length: `reports/behavioral_evaluation.md`. Everything in one place: `reports/final_report.md`.
 
 ### Interpretation (including the trade-offs)
 
@@ -767,23 +772,23 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 
 * **Synthetic data.** Training corpora are generated (`python scripts/generate_data.py`), not collected from real agent traffic. The held-out split is family-level, but families are still synthetic; in-distribution numbers are optimistic.
 * **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf); fluent paraphrases, leetspeak and neutrally wrapped base64 evade it; obfuscated *benign* text and benign security documentation raise false positives. See `reports/evaluation_extended.md` and the strict `xfail` tests that keep these visible.
-* **Long sessions.** The anomaly detector's low FPR on short sequences does not transfer to long benign sessions; re-training with long sessions trades that for more first-call alarms (reported, not solved).
+* **Long sessions (fixed, with a small cost).** Long benign sessions used to be flagged (FPR 0.804 at 10 workflows) because workflow boundaries looked like novel transitions. Learning session-boundary transitions from the training data brings every session length to ≤ 0.013 on held-out data, at a recall cost of 0.955 → 0.943 (`external_spray` 0.783 → 0.717). Real agents may still chain tools in orders no training workflow shows (`reports/behavioral_evaluation.md`).
 * **Behavioural prevention is partial.** Anomalous-behaviour attacks are usually detected, but some attack calls may execute before the first intervention (core report, prevention table).
 * **Benchmark generalisation is partial and has trade-offs.** Adding PromptBench hard negatives (experiments B/C) cuts PromptBench false positives and raises deepset recall, but roughly doubles false positives on benign role-play prompts (jailbreak set) and increases flagging of harmful-but-not-injected requests (HarmBench direct). The HarmBench-indirect set is a project construction, and B's near-perfect score on it largely reflects training on the same construction. The shipped model stays A. See `reports/benchmark_evaluation.md` and `docs/evaluation-methodology.md` §7.11.
-* **Gateway-level effect of taint is score-level.** A tainted session raises the injection and risk scores of the next call, but an allowlisted GET after a tainted read is not held (it stays below the approval threshold). In ML mode the Isolation Forest also marks two-call benign sessions as anomalous, so every such follow-up is `ALLOW_AND_LOG`.
+* **Gateway-level effect of taint is a log, not a hold.** A tainted session raises the next call's injection and risk scores and moves an allowlisted GET from `ALLOW` to `ALLOW_AND_LOG`, but it is never held for approval (it stays below the approval threshold). An earlier finding that every ML-mode follow-up was logged came from the benchmark harness sending calls milliseconds apart (a machine-speed burst); with realistic timestamps benign follow-ups are `ALLOW`.
 * **`user_task` is not scanned by design** (trusted principal channel).
 * **Tools are simulated.** Email goes to an outbox; the shell is a simulated allowlisted sandbox.
-* **Development mode trusts loopback clients.** Production mode requires keys; the frozen web console sends no credentials, so in production it needs an authenticating reverse proxy.
-* **Shared state is SQLite.** Multi-process/replica safety is implemented for a shared file on one host or volume; a network store (Redis) is not implemented.
-* **Docker was not built or run** in this environment (no Docker available); the files were reviewed and corrected only.
-* **Not production-ready.** The evidence supports a well-tested research prototype, not a production security product.
+* **Development mode trusts loopback clients.** Production mode requires keys. The frozen console sends no credentials; `deploy/production` provides the authenticating proxy (Basic Auth over TLS → one shared operator identity, so console actions are attributed to `console-operator`, not to a person; no SSO).
+* **Audit store per host.** Shared state (sessions, approvals, rate limits) works across hosts with Redis, but each deployment volume keeps its own SQLite audit chain; the chain is unkeyed SHA-256 (detects edits by anyone who does not rewrite the rest of the chain).
+* **CI has not run on GitHub.** There is no git remote; both CI jobs were executed locally with `act` (arm64) and succeeded. The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
+* **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic, real infrastructure, SSO, secret rotation or operations.
 
 ---
 
 ## 20. Future work
 
 * Retrain the classifier with benign security-documentation families and paraphrase-style attacks; re-measure every external benchmark (never train on them).
-* Model anomaly windows by context length (or exclude sub-minimal windows) to fix long-session false alarms without first-call alarms.
-* A Redis-backed `StateStore` (atomic `SET NX`/Lua CAS) for multi-host deployments.
-* SSO/token support in the web console for production; key rotation workflow.
-* Build and test the Docker deployment on a machine with Docker.
+* Recover `external_spray` recall lost to the session-boundary fix (e.g. boundary pairs only when the previous workflow completed normally).
+* SSO in front of the console (per-person attribution); key rotation workflow; anchor the audit-chain head outside the host.
+* Push to a GitHub remote and run CI on hosted runners (x86-64).
+* Reduce role-play false positives of the benchmark-enhanced classifiers.

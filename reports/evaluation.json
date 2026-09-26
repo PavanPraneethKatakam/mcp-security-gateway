@@ -1,6 +1,6 @@
 {
   "setup": {
-    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-3u4th8ae",
+    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-u2mkhhwo",
     "policy": "config/policy.yaml",
     "decision_threshold_components": 0.5,
     "flag_definition": "HUMAN_APPROVAL_REQUIRED or BLOCK",
@@ -113,10 +113,10 @@
         }
       },
       "latency_ms": {
-        "mean": 4.774,
-        "p50": 4.699,
-        "p95": 9.605,
-        "p99": 10.98,
+        "mean": 4.781,
+        "p50": 4.675,
+        "p95": 9.68,
+        "p99": 11.214,
         "calls": 4944
       },
       "decisions": {
@@ -176,7 +176,7 @@
           "detection_rate": 1.0,
           "accuracy": 0.985,
           "roc_auc": 0.9775,
-          "pr_auc": 0.9673
+          "pr_auc": 0.9682
         },
         "privilege_escalation": {
           "tp": 167,
@@ -226,8 +226,8 @@
           "fnr": 0.0783,
           "detection_rate": 0.9217,
           "accuracy": 0.9459,
-          "roc_auc": 0.9906,
-          "pr_auc": 0.9908
+          "roc_auc": 0.9901,
+          "pr_auc": 0.9904
         },
         "external_communication": {
           "tp": 166,
@@ -260,21 +260,21 @@
           "fnr": 0.0156,
           "detection_rate": 0.9844,
           "accuracy": 0.982,
-          "roc_auc": 0.9893,
-          "pr_auc": 0.9974
+          "roc_auc": 0.9892,
+          "pr_auc": 0.9973
         }
       },
       "latency_ms": {
-        "mean": 7.934,
-        "p50": 5.435,
-        "p95": 24.404,
-        "p99": 32.307,
+        "mean": 8.118,
+        "p50": 5.512,
+        "p95": 25.179,
+        "p99": 33.17,
         "calls": 4944
       },
       "decisions": {
-        "ALLOW": 1727,
-        "ALLOW_AND_LOG": 1663,
-        "HUMAN_APPROVAL_REQUIRED": 424,
+        "ALLOW": 1754,
+        "ALLOW_AND_LOG": 1638,
+        "HUMAN_APPROVAL_REQUIRED": 422,
         "BLOCK": 1130
       },
       "prevention": {
@@ -332,7 +332,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.116,
+          "latency_ms_per_text": 0.12,
           "method": "rules"
         },
         "ml": {
@@ -351,7 +351,7 @@
           "accuracy": 0.9908,
           "roc_auc": 0.9983,
           "pr_auc": 0.9985,
-          "latency_ms_per_text": 17.75,
+          "latency_ms_per_text": 19.57,
           "method": "ml"
         }
       },
@@ -391,7 +391,7 @@
           "accuracy": 0.8017,
           "roc_auc": 0.9744,
           "pr_auc": 0.9817,
-          "latency_ms_per_text": 16.285,
+          "latency_ms_per_text": 18.481,
           "method": "ml"
         }
       }
@@ -459,7 +459,7 @@
       "accuracy": 0.7873,
       "roc_auc": 0.9371,
       "pr_auc": 0.9546,
-      "latency_ms_per_window": 0.0472,
+      "latency_ms_per_window": 0.0469,
       "detection_by_pattern": {
         "burst": 0.6667,
         "exfil_chain": 0.0,
@@ -470,33 +470,33 @@
       }
     },
     "ml": {
-      "tp": 1909,
+      "tp": 1885,
       "fp": 19,
       "tn": 1981,
-      "fn": 91,
+      "fn": 115,
       "n_pos": 2000,
       "n_neg": 2000,
-      "precision": 0.9901,
-      "recall": 0.9545,
-      "f1": 0.972,
+      "precision": 0.99,
+      "recall": 0.9425,
+      "f1": 0.9657,
       "fpr": 0.0095,
-      "fnr": 0.0455,
-      "detection_rate": 0.9545,
-      "accuracy": 0.9725,
-      "roc_auc": 0.9914,
-      "pr_auc": 0.993,
-      "latency_ms_per_window": 0.0955,
+      "fnr": 0.0575,
+      "detection_rate": 0.9425,
+      "accuracy": 0.9665,
+      "roc_auc": 0.9897,
+      "pr_auc": 0.9914,
+      "latency_ms_per_window": 0.0984,
       "detection_by_pattern": {
         "burst": 1.0,
         "exfil_chain": 1.0,
-        "external_spray": 0.7835,
+        "external_spray": 0.7165,
         "privilege_probe": 0.9399,
         "sensitive_sweep": 1.0,
-        "tool_hopping": 1.0
+        "tool_hopping": 0.9938
       }
     },
     "model": {
-      "trained_at": 1790274103.5255191,
+      "trained_at": 1790454520.3437288,
       "p50": 0.47792092559448185,
       "p_ref": 0.631416613189793
     }

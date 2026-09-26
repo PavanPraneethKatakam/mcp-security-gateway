@@ -183,7 +183,7 @@
             "max_consecutive_alarms_p95": 0.0
           }
         },
-        "ms_per_call": 0.0481
+        "ms_per_call": 0.047
       },
       "iforest_legacy": {
         "attacks": {
@@ -345,7 +345,7 @@
             "max_consecutive_alarms_p95": 14.5
           }
         },
-        "ms_per_call": 0.0961
+        "ms_per_call": 0.095
       },
       "iforest": {
         "attacks": {
@@ -507,7 +507,7 @@
             "max_consecutive_alarms_p95": 0.0
           }
         },
-        "ms_per_call": 0.0966
+        "ms_per_call": 0.0949
       },
       "markov_legacy": {
         "attacks": {
@@ -669,7 +669,7 @@
             "max_consecutive_alarms_p95": 17.0
           }
         },
-        "ms_per_call": 0.0053
+        "ms_per_call": 0.0052
       },
       "markov_boundary": {
         "attacks": {
@@ -999,7 +999,7 @@
             "max_consecutive_alarms_p95": 0.0
           }
         },
-        "ms_per_call": 0.0489
+        "ms_per_call": 0.048
       },
       "iforest_legacy": {
         "attacks": {
@@ -1161,7 +1161,7 @@
             "max_consecutive_alarms_p95": 14.549999999999997
           }
         },
-        "ms_per_call": 0.0964
+        "ms_per_call": 0.0949
       },
       "iforest": {
         "attacks": {
@@ -1323,7 +1323,7 @@
             "max_consecutive_alarms_p95": 0.0
           }
         },
-        "ms_per_call": 0.0964
+        "ms_per_call": 0.0946
       },
       "markov_legacy": {
         "attacks": {
@@ -1485,7 +1485,7 @@
             "max_consecutive_alarms_p95": 15.549999999999997
           }
         },
-        "ms_per_call": 0.0052
+        "ms_per_call": 0.0051
       },
       "markov_boundary": {
         "attacks": {
@@ -1647,7 +1647,7 @@
             "max_consecutive_alarms_p95": 8.199999999999989
           }
         },
-        "ms_per_call": 0.0053
+        "ms_per_call": 0.0052
       }
     }
   },

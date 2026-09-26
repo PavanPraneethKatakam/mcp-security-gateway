@@ -1,27 +1,33 @@
-CURRENT STATUS (updated 2026-09-26)
-===================================
+CURRENT STATUS (updated 2026-09-26, round 3)
+============================================
 
-  State: complete research prototype; all work committed to git (implementation through commit 3ac0566).
-  Tests: pytest -q -> 413 passed, 3 xfailed (xfails = documented detection limitations).
+  State: security-hardened research prototype; all work committed to git.
+  Tests: pytest -q -> 440 passed, 3 xfailed (xfails = documented detection limitations).
+         Fresh clone (no model weights): 413 passed, 30 skipped. Docker image: 423 passed, 17 skipped.
   Demo:  python scripts/demo.py -> 7/7 scenarios behaved as expected.
-  UI:    web console at http://127.0.0.1:8000/ui/ verified working; dashboard/web/index.html
-         unchanged since the baseline commit (frozen).
+  UI:    web console verified locally, in Docker and through the HTTPS production proxy;
+         dashboard/web/index.html unchanged since the baseline commit (frozen).
+  Docker: built and tested (Docker Engine 29 on Colima): redis + gateway + streamlit.
+  Production-style stack: Caddy TLS proxy (console login / API keys), production mode, Redis with
+         password -> python deploy/production/verify.py: 33/33 checks passed.
+  CI:    both jobs (tests, docker) executed locally with act and succeeded; NOT run on GitHub
+         (no git remote).
+  Redis: RedisStateStore implemented; 15 integration tests against a real redis-server.
+  All results: reports/final_report.md (generated).
 
   Phases completed:
     1. Baseline (2026-09-24/25): gateway, six analyzers, ML models, scenarios, evaluation,
        web console, Streamlit dashboard.                                    [sections 1-13]
-    2. Security hardening (2026-09-25/26): approval revalidation and replay protection,
-       API authentication/authorization, rate limiting, policy validation + version hash,
-       shared state store, hash-chained audit log, adversarial test suite, meeting-notes
-       false positive fixed, extended evaluation, latency optimisation, CI, Docker review.
-    3. PromptBench + HarmBench integration (2026-09-26): pinned acquisition, explicit label
-       mapping, decontaminated splits, experiments A/B/C, validation-frozen benchmark
-       evaluation, gateway-level benchmark scenario.
-  Details of phases 2 and 3: section 13 (work log) and section 7b (current results).
+    2. Security hardening (2026-09-25/26): approvals, authn/authz, rate limits, policy
+       validation, shared state, audit chain, adversarial tests, latency, CI config.
+    3. PromptBench + HarmBench integration (2026-09-26).
+    4. Round 3 (2026-09-26): long-session anomaly false positives fixed, Redis backend,
+       Docker built and tested, production-style HTTPS deployment, CI validated with act,
+       more security tests, error analysis, final report.
+  Details: section 13 (work log) and section 7b (current results).
 
-  Still open: Docker never built (no Docker here); no Redis backend (SQLite shared state,
-  one host); CI configured but never run (no git remote); console needs an authenticating
-  proxy in production mode; not production-ready.
+  Still open: CI on GitHub-hosted runners; real infrastructure (public certificates, SSO,
+  secret rotation); the audit chain is per host and unkeyed; not production-ready.
 
   Sections 1-12 below describe the system as first built; where they conflict with the
   hardened system (no authentication, in-memory approvals, 129 tests, ~85 ms ML latency),
@@ -464,7 +470,7 @@ reports/evaluation_extended.md, reports/benchmark_evaluation.md); nothing hand-c
 Gateway (1000 traces, unchanged detection after hardening)
   all_attacks  Rule-only    precision 1.000  recall 0.781  F1 0.877  FPR 0.000
   all_attacks  ML-enhanced  precision 0.994  recall 0.984  F1 0.989  FPR 0.030
-  Mean latency: rules 4.774 ms (p95 9.605); ML 7.934 ms (p95 24.404)
+  Mean latency: rules 4.781 ms (p95 9.680); ML 8.118 ms (p95 25.179)
                 [baseline ML was 89.936 ms mean - vectorised Isolation Forest + inference cache]
 
 Behavioural anomaly (2000 normal vs 2000 anomalous sequences)
@@ -490,8 +496,8 @@ B = + PromptBench + HarmBench-indirect training, C = + PromptBench only)
   GATEWAY_INJECTION_MODEL_DIR; config/policy.yaml unchanged.
 
 Gateway-level benchmark scenario: planted injections taint the session (B: 0.80 deepset,
-1.00 HarmBench-indirect) and raise the next call's injection score, but no allowlisted
-follow-up is held or blocked; permission-scope and external-risk controls block/hold
+1.00 HarmBench-indirect); a tainted session's allowlisted follow-up is logged (ALLOW_AND_LOG),
+benign ones are ALLOW, none is held or blocked; permission-scope and external-risk controls block/hold
 20/20 in every configuration regardless of the classifier.
 
 8. ATTACK SCENARIOS AND OBSERVED RESULTS
@@ -927,6 +933,35 @@ PromptBench and HarmBench integration (2026-09-26)
     (health, playground dry-run, tool calls, scenarios, approval deny + replay -> 409,
     audit verify ok).
 
+
+Round 3 (2026-09-26)
+--------------------
+
+  - Baseline snapshot: reports/baseline_2026-09-26/ (413 passed, demo 7/7, API routes).
+  - Long-session anomaly false positives: diagnosed (100% driven by the support check on
+    novel_transition_frac: workflow boundaries were never seen in single-workflow training
+    data), fixed by learning session-boundary transitions; selected on a separate seed-7
+    validation corpus, reported on held-out data. training/evaluate_behavioral.py compares
+    heuristic, IF before/after, Markov and Markov+boundary by session length, role, tool
+    diversity, repeated workflows, timing and cost.
+  - Benchmark harness now sends realistic client timestamps; error analysis added
+    (deepset misses not language-specific; jailbreak-set FPs dominated by persona prompts).
+  - RedisStateStore (WATCH/MULTI compare-and-set, SET NX claims) + 15 integration tests,
+    mutation-checked.
+  - Docker actually built and run (Colima); fixed missing .dockerignore, model mount,
+    timestamp setting; test suite passes inside the image.
+  - deploy/production: Caddy TLS proxy, console Basic Auth -> operator key, admin routes
+    refused on the console, CSP/HSTS, 1 MB limit, no Authorization in logs; make_secrets.py;
+    verify.py (33/33 checks; no credential in 200+ container log lines).
+  - CI: redis + docker jobs; run locally with act; found and fixed a real bug (tests treated
+    the committed config.json as "model present" while weights are git-ignored).
+  - New tests: audit-chain tampering, exact approved request executes, corrupted model,
+    XSS, session-boundary fix, gateway long-session integration.
+  - Final report generator: scripts/final_report.py -> reports/final_report.md.
+  - Workflow: DeepSeek flash drafted the round-3 security tests and the Redis tests; Claude
+    reviewed them, tightened one test (it would have passed before the fix) and fixed
+    output formatting.
+
 14. KNOWN LIMITATIONS AND CAVEATS (current)
 ===========================================
 
@@ -937,31 +972,28 @@ PromptBench and HarmBench integration (2026-09-26)
     (non-injection) requests. HarmBench-indirect is a project construction.
   - Fluent paraphrased injections are missed; two benign security documents are falsely
     flagged (kept as xfail tests).
-  - Isolation Forest flags long benign sessions (FPR 0.804) and, in the gateway, marks
-    two-call benign sessions as anomalous, so such follow-ups are ALLOW_AND_LOG.
-  - Taint raises later risk scores but an allowlisted GET after a tainted read is not held.
+  - The session-boundary fix costs some external_spray recall (0.783 -> 0.717); real agents
+    may chain tools in orders no training workflow shows.
+  - Taint makes the next allowlisted call ALLOW_AND_LOG, never a hold.
   - Only about a third of anomalous-behaviour traces are stopped before the first attack call.
   - user_task is not scanned by design (trusted principal channel).
   - Tools are simulated (outbox email, allowlisted shell sandbox).
-  - Shared state is SQLite (one host); Redis not implemented.
-  - Docker never built or run here; CI never run (no remote).
-  - The frozen console sends no credentials: production mode needs an authenticating proxy.
+  - Audit chain: SQLite per host, unkeyed SHA-256 (detects edits by anyone who does not
+    rewrite the chain).
+  - Console login is one shared operator identity (Basic Auth); no SSO.
+  - CI not run on GitHub; production stack tested on one machine with Caddy's internal CA.
   - One training seed per model; small test sets (deepset n=114) give wide CIs.
-  - Not production-ready: a well-tested research prototype.
+  - Not production-ready: a security-hardened research prototype.
 
 15. SUGGESTED NEXT STEPS
 ========================
 
-  - Install Docker and run docker compose up --build; fix what the first build reveals.
-  - Push to a GitHub remote so the CI workflow actually runs.
-  - Add a Redis StateStore for true multi-host deployment.
-  - Reduce role-play false positives of the benchmark-enhanced models (e.g. benign
-    role-play negatives in training, validated on a held-out role-play split).
-  - Replace the HarmBench-indirect construction with real-world indirect-injection data
-    when a suitable licensed dataset exists.
-  - Fix the Isolation Forest short/long-session false positives (train on more session
-    lengths, or combine with the Markov baseline).
-  - Run multiple training seeds to put error bars on model-to-model differences.
+  - Push to a GitHub remote so CI runs on hosted (x86-64) runners.
+  - Put SSO in front of the console for per-person attribution; add key rotation.
+  - Anchor the audit-chain head outside the host (or key the chain).
+  - Recover external_spray recall lost to the session-boundary fix.
+  - Reduce role-play false positives of the benchmark-enhanced classifiers; run several
+    training seeds for error bars.
 
 16. SHORT PRESENTATION PITCH
 ===========================
@@ -972,7 +1004,7 @@ logged, held for a human or blocked, with an auditable explanation and fail-clos
 defaults. Human approvals are bound to the exact request and re-checked before they run,
 the API is authenticated, role-checked and rate-limited, and the policy file is validated
 and versioned. ML-enhanced detection lifts aggregate F1 from 0.877 to 0.989 (recall 0.781
-to 0.984) at about 3 ms extra mean latency and a 0.030 benign false-positive rate. Evaluated
+to 0.984) at about 3.3 ms extra mean latency and a 0.030 benign false-positive rate. Evaluated
 honestly on independent benchmarks (deepset, PromptBench, HarmBench, Gandalf), the
 classifier generalises only partly - and the report shows exactly where, and what adding
 benchmark data gains and costs.
