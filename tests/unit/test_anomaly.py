@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.security.anomaly_detector import (
     AnomalyDetector,
     BehavioralAnomalyAnalyzer,
@@ -11,7 +13,7 @@ from app.security.anomaly_detector import (
     windows_from_sequence,
 )
 from app.security.base import AnalysisContext, SessionState
-from tests.conftest import make_request
+from tests.conftest import ANOMALY_MODEL_PRESENT, make_request
 
 SLOW_DT = 5.0
 
@@ -129,3 +131,36 @@ def test_analyzer_flags_violating_session_above_normal(policy, tmp_path):
     assert 0.0 <= normal.score <= 1.0
     assert 0.0 <= attack.score <= 1.0
     assert attack.score > normal.score
+
+
+@pytest.mark.parametrize("max_features", [1.0, 0.6])
+def test_fast_isolation_forest_is_exactly_sklearn(max_features):
+    """The vectorised scorer must return bit-identical scores to sklearn (both feature paths)."""
+    import numpy as np
+    from sklearn.ensemble import IsolationForest
+
+    from app.security.anomaly_detector import FastIsolationForest
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(600, 12))
+    forest = IsolationForest(n_estimators=64, max_features=max_features, random_state=0).fit(X)
+    fast = FastIsolationForest(forest)
+    probe = np.vstack([rng.normal(size=(300, 12)), rng.normal(5, 1, size=(20, 12)), X[:5]])
+    assert np.array_equal(fast.score_samples(probe), forest.score_samples(probe))
+    # Non-finite input defers to sklearn rather than guessing.
+    bad = probe[:3].copy()
+    bad[0, 0] = np.nan
+    assert np.allclose(fast.score_samples(bad), forest.score_samples(bad), equal_nan=True)
+
+
+@pytest.mark.skipif(not ANOMALY_MODEL_PRESENT, reason="Isolation Forest not trained")
+def test_shipped_model_fast_scoring_matches_sklearn(policy):
+    import numpy as np
+
+    from app.config import get_settings
+    from app.security.anomaly_detector import AnomalyModel
+
+    model = AnomalyModel.load(get_settings().anomaly_model_file, policy)
+    assert model._fast is not None
+    X = np.random.default_rng(1).uniform(0, 1, size=(200, len(model.extractor.feature_names())))
+    assert np.array_equal(model.score_samples(X), model.iforest.score_samples(X))

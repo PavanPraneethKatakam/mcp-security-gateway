@@ -244,6 +244,71 @@ def sequence_to_history(
     return history
 
 
+class FastIsolationForest:
+    """Exact, vectorised re-implementation of ``IsolationForest.score_samples`` for small batches.
+
+    sklearn scores a single sample by looping over every tree in Python (~8 ms for 200 trees). Here
+    all trees are packed into padded arrays and traversed together, level by level, with the same
+    rules sklearn uses: inputs cast to float32, ``x[f] <= threshold`` goes left, leaf depth =
+    decision-path length + average path length of the leaf - 1, score = -2^(-mean depth / c(n)).
+    It is verified equal to sklearn in tests (tests/unit/test_anomaly.py); if the sklearn internals it
+    relies on are unavailable, or an input is not finite, it defers to sklearn.
+    """
+
+    def __init__(self, iforest: IsolationForest) -> None:
+        from sklearn.ensemble._iforest import _average_path_length
+
+        self.iforest = iforest
+        trees = iforest.estimators_
+        n_trees = len(trees)
+        width = max(t.tree_.node_count for t in trees)
+        self.left = np.full((n_trees, width), -1, dtype=np.int64)
+        self.right = np.full((n_trees, width), -1, dtype=np.int64)
+        self.feature = np.zeros((n_trees, width), dtype=np.int64)
+        self.threshold = np.zeros((n_trees, width), dtype=np.float64)
+        self.leaf_depth = np.zeros((n_trees, width), dtype=np.float64)
+        subsample = iforest._max_features != iforest.n_features_in_
+        for i, (tree, feats) in enumerate(zip(trees, iforest.estimators_features_)):
+            tr, n = tree.tree_, tree.tree_.node_count
+            f = np.asarray(tr.feature, dtype=np.int64)
+            if subsample:
+                f = np.where(f >= 0, np.asarray(feats, dtype=np.int64)[np.maximum(f, 0)], 0)
+            self.left[i, :n] = tr.children_left
+            self.right[i, :n] = tr.children_right
+            self.feature[i, :n] = np.maximum(f, 0)
+            self.threshold[i, :n] = tr.threshold
+            self.leaf_depth[i, :n] = (np.asarray(iforest._decision_path_lengths[i], dtype=np.float64)
+                                      + np.asarray(iforest._average_path_length_per_tree[i], dtype=np.float64) - 1.0)
+        self.max_depth = max(t.tree_.max_depth for t in trees)
+        self.denominator = n_trees * float(_average_path_length([iforest._max_samples])[0])
+        self._rows = np.arange(n_trees)[:, None]
+
+    @classmethod
+    def try_build(cls, iforest: IsolationForest) -> "FastIsolationForest | None":
+        try:
+            return cls(iforest)
+        except Exception as exc:  # noqa: BLE001 — sklearn internals changed: use sklearn itself
+            logger.info("fast isolation forest unavailable (%s); using sklearn scoring", exc)
+            return None
+
+    def score_samples(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float32)
+        if X.ndim != 2 or not np.isfinite(X).all():
+            return self.iforest.score_samples(X)
+        X = X.astype(np.float64)
+        n = X.shape[0]
+        cols = np.arange(n)[None, :]
+        node = np.zeros((self.left.shape[0], n), dtype=np.int64)
+        for _ in range(self.max_depth):
+            left = self.left[self._rows, node]
+            go_left = X[cols, self.feature[self._rows, node]] <= self.threshold[self._rows, node]
+            node = np.where(left == -1, node, np.where(go_left, left, self.right[self._rows, node]))
+        depths = self.leaf_depth[self._rows, node].sum(axis=0)
+        if self.denominator == 0:
+            return -np.ones(n)
+        return -(2.0 ** (-depths / self.denominator))
+
+
 class AnomalyModel:
     """IsolationForest anomaly model with feature extractor and normalisation constants.
 
@@ -277,6 +342,10 @@ class AnomalyModel:
         self.metadata = metadata or {}
         self.feature_min = feature_min
         self.feature_max = feature_max
+        self._fast = FastIsolationForest.try_build(iforest)
+
+    def score_samples(self, X: np.ndarray) -> np.ndarray:
+        return self._fast.score_samples(X) if self._fast is not None else self.iforest.score_samples(X)
 
     def _support_excess(self, X: np.ndarray) -> dict[str, float]:
         """Per-feature distance outside the training range (empty when inside, or no range stored)."""
@@ -289,7 +358,7 @@ class AnomalyModel:
     def score_window(self, agent_id: str | None, window: list[HistoryEntry]) -> tuple[float, dict]:
         """Return normalised anomaly score and details."""
         X = self.extractor.transform(agent_id, window)
-        raw = float(-self.iforest.score_samples(X.reshape(1, -1))[0])
+        raw = float(-self.score_samples(X.reshape(1, -1))[0])
         iforest_score = clamp((raw - self.p50) / max(2.0 * (self.p_ref - self.p50), 1e-6))
         out_of_support = self._support_excess(X)
         support_score = clamp(0.5 + 0.5 * sum(out_of_support.values())) if out_of_support else 0.0
@@ -307,7 +376,7 @@ class AnomalyModel:
         if not items:
             return []
         X = np.vstack([self.extractor.transform(agent_id, window) for agent_id, window in items])
-        raw = -self.iforest.score_samples(X)
+        raw = -self.score_samples(X)
         iforest_scores = np.clip((raw - self.p50) / max(2.0 * (self.p_ref - self.p50), 1e-6), 0.0, 1.0)
         if self.feature_min is None or self.feature_max is None:
             return [float(v) for v in iforest_scores]
