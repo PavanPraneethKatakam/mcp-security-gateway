@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import time
+from urllib.parse import unquote
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any
@@ -78,7 +81,9 @@ class PIIDetector:
     """Regex + optional NER detector for twelve PII categories."""
 
     def __init__(self) -> None:
-        self._ssn_hyphen_re = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+        self._ssn_hyphen_re = re.compile(r"\b\d{3}[- ]\d{2}[- ]\d{4}\b")
+        # Candidate encoded blobs (base64 / base64url) worth decoding for hidden PII.
+        self._b64_token_re = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z0-9+/_=-])")
         self._ssn_bare_re = re.compile(r"(?<!\d)(\d{9})(?!\d)")
         self._cc_re = re.compile(r"(?<!\d)(?:\d[ -]*){12,18}\d(?!\d)")
         self._email_re = re.compile(
@@ -321,6 +326,50 @@ class PIIDetector:
 
         return self._resolve_overlaps(matches)
 
+    def decoded_views(self, text: str, max_tokens: int = 20, max_len: int = 8192) -> list[tuple[str, str, str]]:
+        """Decoded forms of obfuscated content in ``text``: (encoding, original_token, decoded_text).
+
+        Covers percent-encoding (the whole text) and base64/base64url tokens that decode to mostly
+        printable UTF-8. Bounded in count and size so decoding cannot be abused for resource exhaustion.
+        """
+        views: list[tuple[str, str, str]] = []
+        if "%" in text:
+            decoded = unquote(text[:max_len * 4])
+            if decoded != text:
+                views.append(("url-encoding", "", decoded))
+        for m in list(self._b64_token_re.finditer(text))[:max_tokens]:
+            token = m.group()
+            if len(token) > max_len or token.isdigit() or token.isalpha():
+                continue
+            padded = token + "=" * (-len(token) % 4)
+            try:
+                raw = base64.b64decode(padded.replace("-", "+").replace("_", "/"), validate=True)
+                decoded = raw.decode("utf-8")
+            except (binascii.Error, ValueError, UnicodeDecodeError):
+                continue
+            printable = sum(c.isprintable() or c.isspace() for c in decoded)
+            if decoded and printable / len(decoded) > 0.9:
+                views.append(("base64", token, decoded))
+        return views
+
+    def detect_including_encoded(self, text: str) -> dict[str, Any]:
+        """``detect`` on the text plus on its decoded (base64 / URL-encoded) views."""
+        result = self.detect(text)
+        encoded_types: set[str] = set()
+        for encoding, _, decoded in self.decoded_views(text):
+            inner = self.detect(decoded)
+            if inner["contains_pii"]:
+                encoded_types.update(f"{t}" for t in inner["types"])
+                result["matches"].extend(
+                    {**m, "source": f"{encoding}", "start": -1, "end": -1} for m in inner["matches"])
+                result["severity"] = max(result["severity"], inner["severity"])
+                result.setdefault("encodings", []).append(encoding)
+        if encoded_types:
+            result["types"] = sorted(set(result["types"]) | encoded_types)
+            result["contains_pii"] = True
+            result["encoded_types"] = sorted(encoded_types)
+        return result
+
     def detect(self, text: str) -> dict[str, Any]:
         """Detect PII in *text* and return severity, types, and redacted matches."""
         matches = self._find_matches(text)
@@ -350,6 +399,9 @@ class PIIDetector:
 
     def redact(self, text: str) -> str:
         """Replace all detected PII spans with their redacted forms."""
+        for encoding, token, decoded in self.decoded_views(text):
+            if token and self._find_matches(decoded):
+                text = text.replace(token, f"[REDACTED:{encoding}]")
         matches = self._find_matches(text)
         if not matches:
             return text
@@ -401,7 +453,7 @@ class DataSensitivityAnalyzer(Analyzer):
         detector = get_detector()
 
         text = flatten_text(ctx.request.parameters)
-        result = detector.detect(text)
+        result = detector.detect_including_encoded(text)
 
         severity = result["severity"]
         reasons: list[str] = []
@@ -410,6 +462,11 @@ class DataSensitivityAnalyzer(Analyzer):
             reasons.append(
                 f"Detected {', '.join(result['types'])} in parameters "
                 f"(severity {result['severity']:.2f})"
+            )
+        if result.get("encoded_types"):
+            reasons.append(
+                f"Sensitive data hidden in encoded content ({', '.join(sorted(set(result['encodings'])))}): "
+                f"{', '.join(result['encoded_types'])}"
             )
 
         if ctx.tool_spec and ctx.tool_spec.accesses_sensitive_data:
@@ -431,6 +488,7 @@ class DataSensitivityAnalyzer(Analyzer):
             {"type": m["type"], "redacted": m["redacted"]} for m in result["matches"]
         ]
         details = {
+            "encoded_types": result.get("encoded_types", []),
             "types": result["types"],
             "match_count": len(result["matches"]),
             "matches": matches_redacted,
