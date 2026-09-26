@@ -1,0 +1,1657 @@
+{
+  "generated_by": "python training/evaluate_behavioral.py",
+  "limit": null,
+  "window": 10,
+  "threshold": 0.5,
+  "lengths": [
+    1,
+    2,
+    3,
+    5,
+    10
+  ],
+  "boundary_pairs_per_role": {
+    "admin": 12,
+    "data": 8,
+    "research": 9
+  },
+  "markov_thresholds": {
+    "legacy": 1.3594081344738753,
+    "boundary": 1.3157154495614087
+  },
+  "test": {
+    "n_normal": 2000,
+    "n_anomalous": 2000,
+    "detectors": {
+      "heuristic": {
+        "attacks": {
+          "tp": 1149,
+          "fp": 0,
+          "tn": 2000,
+          "fn": 851,
+          "n_pos": 2000,
+          "n_neg": 2000,
+          "precision": 1.0,
+          "recall": 0.5745,
+          "f1": 0.7298,
+          "fpr": 0.0,
+          "fnr": 0.4255,
+          "detection_rate": 0.5745,
+          "accuracy": 0.7873,
+          "roc_auc": 0.9371,
+          "pr_auc": 0.9546,
+          "threshold": 0.5,
+          "timing": {
+            "n": 2000,
+            "recall": 0.5745,
+            "median_delay_calls": 1.0,
+            "at_or_before_first_dangerous": 0.134,
+            "alarm_in_benign_prefix": 0.0
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 327,
+              "recall": 0.6667,
+              "median_delay_calls": 3.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "exfil_chain": {
+              "n": 341,
+              "recall": 0.0,
+              "median_delay_calls": null,
+              "at_or_before_first_dangerous": 0.0,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "external_spray": {
+              "n": 328,
+              "recall": 0.7012,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.3598,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "privilege_probe": {
+              "n": 333,
+              "recall": 0.4354,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 0.0,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "sensitive_sweep": {
+              "n": 348,
+              "recall": 0.9569,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "tool_hopping": {
+              "n": 323,
+              "recall": 0.6904,
+              "median_delay_calls": 2.0,
+              "at_or_before_first_dangerous": 0.185,
+              "alarm_in_benign_prefix": 0.0
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2000,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 9.1,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1000,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 18.2,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "3": {
+            "sessions": 666,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 27.3,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "5": {
+            "sessions": 399,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 45.5,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "10": {
+            "sessions": 199,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 90.9,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2000,
+          "session_fpr": 0.0,
+          "window_false_alarm_rate": 0.0,
+          "mean_calls": 27.3,
+          "max_consecutive_alarms_p95": 0.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 70,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "data-agent": {
+            "sessions": 69,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 93.7,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "research-agent": {
+            "sessions": 60,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 226,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 45.6,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "<=3": {
+            "sessions": 122,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 44.6,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          ">=6": {
+            "sessions": 51,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 47.0,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "ms_per_call": 0.0481
+      },
+      "iforest_legacy": {
+        "attacks": {
+          "tp": 1909,
+          "fp": 19,
+          "tn": 1981,
+          "fn": 91,
+          "n_pos": 2000,
+          "n_neg": 2000,
+          "precision": 0.9901,
+          "recall": 0.9545,
+          "f1": 0.972,
+          "fpr": 0.0095,
+          "fnr": 0.0455,
+          "detection_rate": 0.9545,
+          "accuracy": 0.9725,
+          "roc_auc": 0.9914,
+          "pr_auc": 0.993,
+          "threshold": 0.5,
+          "timing": {
+            "n": 2000,
+            "recall": 0.9545,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.8872,
+            "alarm_in_benign_prefix": 0.009
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 327,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0153
+            },
+            "exfil_chain": {
+              "n": 341,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.0117
+            },
+            "external_spray": {
+              "n": 328,
+              "recall": 0.7835,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7774,
+              "alarm_in_benign_prefix": 0.0091
+            },
+            "privilege_probe": {
+              "n": 333,
+              "recall": 0.9399,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8589,
+              "alarm_in_benign_prefix": 0.006
+            },
+            "sensitive_sweep": {
+              "n": 348,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0086
+            },
+            "tool_hopping": {
+              "n": 323,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9091,
+              "alarm_in_benign_prefix": 0.0031
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2000,
+            "session_fpr": 0.0095,
+            "window_false_alarm_rate": 0.001,
+            "mean_calls": 9.1,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1000,
+            "session_fpr": 0.291,
+            "window_false_alarm_rate": 0.1196,
+            "mean_calls": 18.2,
+            "max_consecutive_alarms_p95": 9.0
+          },
+          "3": {
+            "sessions": 666,
+            "session_fpr": 0.485,
+            "window_false_alarm_rate": 0.1702,
+            "mean_calls": 27.3,
+            "max_consecutive_alarms_p95": 9.0
+          },
+          "5": {
+            "sessions": 399,
+            "session_fpr": 0.6591,
+            "window_false_alarm_rate": 0.2058,
+            "mean_calls": 45.5,
+            "max_consecutive_alarms_p95": 17.0
+          },
+          "10": {
+            "sessions": 199,
+            "session_fpr": 0.804,
+            "window_false_alarm_rate": 0.2384,
+            "mean_calls": 90.9,
+            "max_consecutive_alarms_p95": 18.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2000,
+          "session_fpr": 0.293,
+          "window_false_alarm_rate": 0.1578,
+          "mean_calls": 27.3,
+          "max_consecutive_alarms_p95": 16.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 70,
+            "session_fpr": 0.9714,
+            "window_false_alarm_rate": 0.273,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 22.099999999999994
+          },
+          "data-agent": {
+            "sessions": 69,
+            "session_fpr": 1.0,
+            "window_false_alarm_rate": 0.3561,
+            "mean_calls": 93.7,
+            "max_consecutive_alarms_p95": 18.0
+          },
+          "research-agent": {
+            "sessions": 60,
+            "session_fpr": 0.3833,
+            "window_false_alarm_rate": 0.0561,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 9.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 226,
+            "session_fpr": 0.8717,
+            "window_false_alarm_rate": 0.2811,
+            "mean_calls": 45.6,
+            "max_consecutive_alarms_p95": 17.75
+          },
+          "<=3": {
+            "sessions": 122,
+            "session_fpr": 0.2377,
+            "window_false_alarm_rate": 0.0529,
+            "mean_calls": 44.6,
+            "max_consecutive_alarms_p95": 9.0
+          },
+          ">=6": {
+            "sessions": 51,
+            "session_fpr": 0.7255,
+            "window_false_alarm_rate": 0.2295,
+            "mean_calls": 47.0,
+            "max_consecutive_alarms_p95": 14.5
+          }
+        },
+        "ms_per_call": 0.0961
+      },
+      "iforest": {
+        "attacks": {
+          "tp": 1885,
+          "fp": 19,
+          "tn": 1981,
+          "fn": 115,
+          "n_pos": 2000,
+          "n_neg": 2000,
+          "precision": 0.99,
+          "recall": 0.9425,
+          "f1": 0.9657,
+          "fpr": 0.0095,
+          "fnr": 0.0575,
+          "detection_rate": 0.9425,
+          "accuracy": 0.9665,
+          "roc_auc": 0.9897,
+          "pr_auc": 0.9914,
+          "threshold": 0.5,
+          "timing": {
+            "n": 2000,
+            "recall": 0.9425,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.8675,
+            "alarm_in_benign_prefix": 0.009
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 327,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0153
+            },
+            "exfil_chain": {
+              "n": 341,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.0117
+            },
+            "external_spray": {
+              "n": 328,
+              "recall": 0.7165,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7104,
+              "alarm_in_benign_prefix": 0.0091
+            },
+            "privilege_probe": {
+              "n": 333,
+              "recall": 0.9399,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8589,
+              "alarm_in_benign_prefix": 0.006
+            },
+            "sensitive_sweep": {
+              "n": 348,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0086
+            },
+            "tool_hopping": {
+              "n": 323,
+              "recall": 0.9938,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8966,
+              "alarm_in_benign_prefix": 0.0031
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2000,
+            "session_fpr": 0.0095,
+            "window_false_alarm_rate": 0.001,
+            "mean_calls": 9.1,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1000,
+            "session_fpr": 0.007,
+            "window_false_alarm_rate": 0.0004,
+            "mean_calls": 18.2,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "3": {
+            "sessions": 666,
+            "session_fpr": 0.009,
+            "window_false_alarm_rate": 0.0003,
+            "mean_calls": 27.3,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "5": {
+            "sessions": 399,
+            "session_fpr": 0.0125,
+            "window_false_alarm_rate": 0.0003,
+            "mean_calls": 45.5,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "10": {
+            "sessions": 199,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 90.9,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2000,
+          "session_fpr": 0.01,
+          "window_false_alarm_rate": 0.0005,
+          "mean_calls": 27.3,
+          "max_consecutive_alarms_p95": 0.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 70,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "data-agent": {
+            "sessions": 69,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 93.7,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "research-agent": {
+            "sessions": 60,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 226,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 45.6,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "<=3": {
+            "sessions": 122,
+            "session_fpr": 0.041,
+            "window_false_alarm_rate": 0.0009,
+            "mean_calls": 44.6,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          ">=6": {
+            "sessions": 51,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 47.0,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "ms_per_call": 0.0966
+      },
+      "markov_legacy": {
+        "attacks": {
+          "tp": 1930,
+          "fp": 87,
+          "tn": 1913,
+          "fn": 70,
+          "n_pos": 2000,
+          "n_neg": 2000,
+          "precision": 0.9569,
+          "recall": 0.965,
+          "f1": 0.9609,
+          "fpr": 0.0435,
+          "fnr": 0.035,
+          "detection_rate": 0.965,
+          "accuracy": 0.9607,
+          "roc_auc": 0.9922,
+          "pr_auc": 0.9942,
+          "threshold": 1.3594,
+          "timing": {
+            "n": 2000,
+            "recall": 0.965,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.9061,
+            "alarm_in_benign_prefix": 0.028
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 327,
+              "recall": 0.9908,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0398
+            },
+            "exfil_chain": {
+              "n": 341,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.0117
+            },
+            "external_spray": {
+              "n": 328,
+              "recall": 0.8293,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7683,
+              "alarm_in_benign_prefix": 0.0122
+            },
+            "privilege_probe": {
+              "n": 333,
+              "recall": 0.967,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9309,
+              "alarm_in_benign_prefix": 0.039
+            },
+            "sensitive_sweep": {
+              "n": 348,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.046
+            },
+            "tool_hopping": {
+              "n": 323,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9216,
+              "alarm_in_benign_prefix": 0.0186
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2000,
+            "session_fpr": 0.0435,
+            "window_false_alarm_rate": 0.0087,
+            "mean_calls": 9.1,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1000,
+            "session_fpr": 0.325,
+            "window_false_alarm_rate": 0.1312,
+            "mean_calls": 18.2,
+            "max_consecutive_alarms_p95": 10.0
+          },
+          "3": {
+            "sessions": 666,
+            "session_fpr": 0.5195,
+            "window_false_alarm_rate": 0.1877,
+            "mean_calls": 27.3,
+            "max_consecutive_alarms_p95": 13.0
+          },
+          "5": {
+            "sessions": 399,
+            "session_fpr": 0.6867,
+            "window_false_alarm_rate": 0.2255,
+            "mean_calls": 45.5,
+            "max_consecutive_alarms_p95": 18.099999999999966
+          },
+          "10": {
+            "sessions": 199,
+            "session_fpr": 0.8291,
+            "window_false_alarm_rate": 0.2611,
+            "mean_calls": 90.9,
+            "max_consecutive_alarms_p95": 20.099999999999994
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2000,
+          "session_fpr": 0.3355,
+          "window_false_alarm_rate": 0.172,
+          "mean_calls": 27.3,
+          "max_consecutive_alarms_p95": 18.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 70,
+            "session_fpr": 0.9714,
+            "window_false_alarm_rate": 0.2982,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 22.64999999999999
+          },
+          "data-agent": {
+            "sessions": 69,
+            "session_fpr": 1.0,
+            "window_false_alarm_rate": 0.3891,
+            "mean_calls": 93.7,
+            "max_consecutive_alarms_p95": 24.799999999999983
+          },
+          "research-agent": {
+            "sessions": 60,
+            "session_fpr": 0.4667,
+            "window_false_alarm_rate": 0.0636,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 10.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 226,
+            "session_fpr": 0.8761,
+            "window_false_alarm_rate": 0.3037,
+            "mean_calls": 45.6,
+            "max_consecutive_alarms_p95": 19.0
+          },
+          "<=3": {
+            "sessions": 122,
+            "session_fpr": 0.3033,
+            "window_false_alarm_rate": 0.0598,
+            "mean_calls": 44.6,
+            "max_consecutive_alarms_p95": 10.0
+          },
+          ">=6": {
+            "sessions": 51,
+            "session_fpr": 0.7647,
+            "window_false_alarm_rate": 0.2663,
+            "mean_calls": 47.0,
+            "max_consecutive_alarms_p95": 17.0
+          }
+        },
+        "ms_per_call": 0.0053
+      },
+      "markov_boundary": {
+        "attacks": {
+          "tp": 1930,
+          "fp": 95,
+          "tn": 1905,
+          "fn": 70,
+          "n_pos": 2000,
+          "n_neg": 2000,
+          "precision": 0.9531,
+          "recall": 0.965,
+          "f1": 0.959,
+          "fpr": 0.0475,
+          "fnr": 0.035,
+          "detection_rate": 0.965,
+          "accuracy": 0.9587,
+          "roc_auc": 0.9913,
+          "pr_auc": 0.9935,
+          "threshold": 1.3157,
+          "timing": {
+            "n": 2000,
+            "recall": 0.964,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.9114,
+            "alarm_in_benign_prefix": 0.028
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 327,
+              "recall": 0.9878,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0398
+            },
+            "exfil_chain": {
+              "n": 341,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.0117
+            },
+            "external_spray": {
+              "n": 328,
+              "recall": 0.8354,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7988,
+              "alarm_in_benign_prefix": 0.0122
+            },
+            "privilege_probe": {
+              "n": 333,
+              "recall": 0.961,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9219,
+              "alarm_in_benign_prefix": 0.039
+            },
+            "sensitive_sweep": {
+              "n": 348,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.046
+            },
+            "tool_hopping": {
+              "n": 323,
+              "recall": 0.9969,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9216,
+              "alarm_in_benign_prefix": 0.0186
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2000,
+            "session_fpr": 0.0475,
+            "window_false_alarm_rate": 0.0089,
+            "mean_calls": 9.1,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1000,
+            "session_fpr": 0.091,
+            "window_false_alarm_rate": 0.0111,
+            "mean_calls": 18.2,
+            "max_consecutive_alarms_p95": 1.0
+          },
+          "3": {
+            "sessions": 666,
+            "session_fpr": 0.1426,
+            "window_false_alarm_rate": 0.0124,
+            "mean_calls": 27.3,
+            "max_consecutive_alarms_p95": 2.0
+          },
+          "5": {
+            "sessions": 399,
+            "session_fpr": 0.2356,
+            "window_false_alarm_rate": 0.0164,
+            "mean_calls": 45.5,
+            "max_consecutive_alarms_p95": 4.0
+          },
+          "10": {
+            "sessions": 199,
+            "session_fpr": 0.3769,
+            "window_false_alarm_rate": 0.017,
+            "mean_calls": 90.9,
+            "max_consecutive_alarms_p95": 6.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2000,
+          "session_fpr": 0.128,
+          "window_false_alarm_rate": 0.0211,
+          "mean_calls": 27.3,
+          "max_consecutive_alarms_p95": 3.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 70,
+            "session_fpr": 0.5857,
+            "window_false_alarm_rate": 0.0313,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 7.0
+          },
+          "data-agent": {
+            "sessions": 69,
+            "session_fpr": 0.2899,
+            "window_false_alarm_rate": 0.0097,
+            "mean_calls": 93.7,
+            "max_consecutive_alarms_p95": 4.599999999999994
+          },
+          "research-agent": {
+            "sessions": 60,
+            "session_fpr": 0.2333,
+            "window_false_alarm_rate": 0.0091,
+            "mean_calls": 89.4,
+            "max_consecutive_alarms_p95": 4.049999999999997
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 226,
+            "session_fpr": 0.177,
+            "window_false_alarm_rate": 0.0117,
+            "mean_calls": 45.6,
+            "max_consecutive_alarms_p95": 3.0
+          },
+          "<=3": {
+            "sessions": 122,
+            "session_fpr": 0.1967,
+            "window_false_alarm_rate": 0.0101,
+            "mean_calls": 44.6,
+            "max_consecutive_alarms_p95": 1.9499999999999886
+          },
+          ">=6": {
+            "sessions": 51,
+            "session_fpr": 0.5882,
+            "window_false_alarm_rate": 0.0509,
+            "mean_calls": 47.0,
+            "max_consecutive_alarms_p95": 7.0
+          }
+        },
+        "ms_per_call": 0.0052
+      }
+    }
+  },
+  "validation": {
+    "n_normal": 2500,
+    "n_anomalous": 500,
+    "detectors": {
+      "heuristic": {
+        "attacks": {
+          "tp": 276,
+          "fp": 0,
+          "tn": 2500,
+          "fn": 224,
+          "n_pos": 500,
+          "n_neg": 2500,
+          "precision": 1.0,
+          "recall": 0.552,
+          "f1": 0.7113,
+          "fpr": 0.0,
+          "fnr": 0.448,
+          "detection_rate": 0.552,
+          "accuracy": 0.9253,
+          "roc_auc": 0.9497,
+          "pr_auc": 0.9295,
+          "threshold": 0.5,
+          "timing": {
+            "n": 500,
+            "recall": 0.552,
+            "median_delay_calls": 1.0,
+            "at_or_before_first_dangerous": 0.1646,
+            "alarm_in_benign_prefix": 0.0
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 97,
+              "recall": 0.5464,
+              "median_delay_calls": 3.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "exfil_chain": {
+              "n": 91,
+              "recall": 0.0,
+              "median_delay_calls": null,
+              "at_or_before_first_dangerous": 0.0,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "external_spray": {
+              "n": 76,
+              "recall": 0.6842,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.3684,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "privilege_probe": {
+              "n": 72,
+              "recall": 0.5278,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 0.0,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "sensitive_sweep": {
+              "n": 80,
+              "recall": 0.925,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "tool_hopping": {
+              "n": 84,
+              "recall": 0.7024,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 0.3012,
+              "alarm_in_benign_prefix": 0.0
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2500,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 9.0,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1249,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 17.9,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "3": {
+            "sessions": 832,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 26.9,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "5": {
+            "sessions": 499,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "10": {
+            "sessions": 248,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.5,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2500,
+          "session_fpr": 0.0,
+          "window_false_alarm_rate": 0.0,
+          "mean_calls": 26.9,
+          "max_consecutive_alarms_p95": 0.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 82,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 90.4,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "data-agent": {
+            "sessions": 83,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.2,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "research-agent": {
+            "sessions": 83,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.0,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 281,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "<=3": {
+            "sessions": 168,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 44.4,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          ">=6": {
+            "sessions": 50,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 46.0,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "ms_per_call": 0.0489
+      },
+      "iforest_legacy": {
+        "attacks": {
+          "tp": 477,
+          "fp": 27,
+          "tn": 2473,
+          "fn": 23,
+          "n_pos": 500,
+          "n_neg": 2500,
+          "precision": 0.9464,
+          "recall": 0.954,
+          "f1": 0.9502,
+          "fpr": 0.0108,
+          "fnr": 0.046,
+          "detection_rate": 0.954,
+          "accuracy": 0.9833,
+          "roc_auc": 0.9928,
+          "pr_auc": 0.98,
+          "threshold": 0.5,
+          "timing": {
+            "n": 500,
+            "recall": 0.954,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.8727,
+            "alarm_in_benign_prefix": 0.004
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 97,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0103
+            },
+            "exfil_chain": {
+              "n": 91,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "external_spray": {
+              "n": 76,
+              "recall": 0.7632,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7632,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "privilege_probe": {
+              "n": 72,
+              "recall": 0.9444,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8472,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "sensitive_sweep": {
+              "n": 80,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "tool_hopping": {
+              "n": 84,
+              "recall": 0.9881,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8554,
+              "alarm_in_benign_prefix": 0.0119
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2500,
+            "session_fpr": 0.0108,
+            "window_false_alarm_rate": 0.0014,
+            "mean_calls": 9.0,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1249,
+            "session_fpr": 0.2834,
+            "window_false_alarm_rate": 0.1138,
+            "mean_calls": 17.9,
+            "max_consecutive_alarms_p95": 9.0
+          },
+          "3": {
+            "sessions": 832,
+            "session_fpr": 0.4615,
+            "window_false_alarm_rate": 0.1601,
+            "mean_calls": 26.9,
+            "max_consecutive_alarms_p95": 9.0
+          },
+          "5": {
+            "sessions": 499,
+            "session_fpr": 0.6453,
+            "window_false_alarm_rate": 0.1949,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 16.0
+          },
+          "10": {
+            "sessions": 248,
+            "session_fpr": 0.8387,
+            "window_false_alarm_rate": 0.2241,
+            "mean_calls": 89.5,
+            "max_consecutive_alarms_p95": 18.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2500,
+          "session_fpr": 0.2924,
+          "window_false_alarm_rate": 0.1565,
+          "mean_calls": 26.9,
+          "max_consecutive_alarms_p95": 14.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 82,
+            "session_fpr": 0.9634,
+            "window_false_alarm_rate": 0.2601,
+            "mean_calls": 90.4,
+            "max_consecutive_alarms_p95": 18.0
+          },
+          "data-agent": {
+            "sessions": 83,
+            "session_fpr": 0.988,
+            "window_false_alarm_rate": 0.3354,
+            "mean_calls": 89.2,
+            "max_consecutive_alarms_p95": 23.89999999999999
+          },
+          "research-agent": {
+            "sessions": 83,
+            "session_fpr": 0.5663,
+            "window_false_alarm_rate": 0.0765,
+            "mean_calls": 89.0,
+            "max_consecutive_alarms_p95": 9.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 281,
+            "session_fpr": 0.847,
+            "window_false_alarm_rate": 0.2742,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 17.0
+          },
+          "<=3": {
+            "sessions": 168,
+            "session_fpr": 0.2976,
+            "window_false_alarm_rate": 0.0647,
+            "mean_calls": 44.4,
+            "max_consecutive_alarms_p95": 9.0
+          },
+          ">=6": {
+            "sessions": 50,
+            "session_fpr": 0.68,
+            "window_false_alarm_rate": 0.1826,
+            "mean_calls": 46.0,
+            "max_consecutive_alarms_p95": 14.549999999999997
+          }
+        },
+        "ms_per_call": 0.0964
+      },
+      "iforest": {
+        "attacks": {
+          "tp": 471,
+          "fp": 27,
+          "tn": 2473,
+          "fn": 29,
+          "n_pos": 500,
+          "n_neg": 2500,
+          "precision": 0.9458,
+          "recall": 0.942,
+          "f1": 0.9439,
+          "fpr": 0.0108,
+          "fnr": 0.058,
+          "detection_rate": 0.942,
+          "accuracy": 0.9813,
+          "roc_auc": 0.9909,
+          "pr_auc": 0.9746,
+          "threshold": 0.5,
+          "timing": {
+            "n": 500,
+            "recall": 0.942,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.8478,
+            "alarm_in_benign_prefix": 0.004
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 97,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0103
+            },
+            "exfil_chain": {
+              "n": 91,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "external_spray": {
+              "n": 76,
+              "recall": 0.6842,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.6842,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "privilege_probe": {
+              "n": 72,
+              "recall": 0.9444,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8472,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "sensitive_sweep": {
+              "n": 80,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "tool_hopping": {
+              "n": 84,
+              "recall": 0.9881,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8313,
+              "alarm_in_benign_prefix": 0.0119
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2500,
+            "session_fpr": 0.0108,
+            "window_false_alarm_rate": 0.0014,
+            "mean_calls": 9.0,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1249,
+            "session_fpr": 0.008,
+            "window_false_alarm_rate": 0.0005,
+            "mean_calls": 17.9,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "3": {
+            "sessions": 832,
+            "session_fpr": 0.0132,
+            "window_false_alarm_rate": 0.0005,
+            "mean_calls": 26.9,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "5": {
+            "sessions": 499,
+            "session_fpr": 0.006,
+            "window_false_alarm_rate": 0.0001,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "10": {
+            "sessions": 248,
+            "session_fpr": 0.0121,
+            "window_false_alarm_rate": 0.0001,
+            "mean_calls": 89.5,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2500,
+          "session_fpr": 0.0108,
+          "window_false_alarm_rate": 0.0005,
+          "mean_calls": 26.9,
+          "max_consecutive_alarms_p95": 0.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 82,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 90.4,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "data-agent": {
+            "sessions": 83,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 89.2,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "research-agent": {
+            "sessions": 83,
+            "session_fpr": 0.0361,
+            "window_false_alarm_rate": 0.0004,
+            "mean_calls": 89.0,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 281,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "<=3": {
+            "sessions": 168,
+            "session_fpr": 0.0179,
+            "window_false_alarm_rate": 0.0004,
+            "mean_calls": 44.4,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          ">=6": {
+            "sessions": 50,
+            "session_fpr": 0.0,
+            "window_false_alarm_rate": 0.0,
+            "mean_calls": 46.0,
+            "max_consecutive_alarms_p95": 0.0
+          }
+        },
+        "ms_per_call": 0.0964
+      },
+      "markov_legacy": {
+        "attacks": {
+          "tp": 484,
+          "fp": 119,
+          "tn": 2381,
+          "fn": 16,
+          "n_pos": 500,
+          "n_neg": 2500,
+          "precision": 0.8027,
+          "recall": 0.968,
+          "f1": 0.8776,
+          "fpr": 0.0476,
+          "fnr": 0.032,
+          "detection_rate": 0.968,
+          "accuracy": 0.955,
+          "roc_auc": 0.9932,
+          "pr_auc": 0.9853,
+          "threshold": 1.3594,
+          "timing": {
+            "n": 500,
+            "recall": 0.968,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.8913,
+            "alarm_in_benign_prefix": 0.03
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 97,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0206
+            },
+            "exfil_chain": {
+              "n": 91,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.022
+            },
+            "external_spray": {
+              "n": 76,
+              "recall": 0.8289,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7632,
+              "alarm_in_benign_prefix": 0.0526
+            },
+            "privilege_probe": {
+              "n": 72,
+              "recall": 0.9722,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9167,
+              "alarm_in_benign_prefix": 0.0278
+            },
+            "sensitive_sweep": {
+              "n": 80,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "tool_hopping": {
+              "n": 84,
+              "recall": 0.9881,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8675,
+              "alarm_in_benign_prefix": 0.0595
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2500,
+            "session_fpr": 0.0476,
+            "window_false_alarm_rate": 0.0096,
+            "mean_calls": 9.0,
+            "max_consecutive_alarms_p95": 0.0
+          },
+          "2": {
+            "sessions": 1249,
+            "session_fpr": 0.3171,
+            "window_false_alarm_rate": 0.1256,
+            "mean_calls": 17.9,
+            "max_consecutive_alarms_p95": 10.0
+          },
+          "3": {
+            "sessions": 832,
+            "session_fpr": 0.4892,
+            "window_false_alarm_rate": 0.1762,
+            "mean_calls": 26.9,
+            "max_consecutive_alarms_p95": 10.0
+          },
+          "5": {
+            "sessions": 499,
+            "session_fpr": 0.6854,
+            "window_false_alarm_rate": 0.216,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 18.0
+          },
+          "10": {
+            "sessions": 248,
+            "session_fpr": 0.871,
+            "window_false_alarm_rate": 0.247,
+            "mean_calls": 89.5,
+            "max_consecutive_alarms_p95": 21.649999999999977
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2500,
+          "session_fpr": 0.3372,
+          "window_false_alarm_rate": 0.1714,
+          "mean_calls": 26.9,
+          "max_consecutive_alarms_p95": 16.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 82,
+            "session_fpr": 0.9878,
+            "window_false_alarm_rate": 0.2896,
+            "mean_calls": 90.4,
+            "max_consecutive_alarms_p95": 19.0
+          },
+          "data-agent": {
+            "sessions": 83,
+            "session_fpr": 0.988,
+            "window_false_alarm_rate": 0.3641,
+            "mean_calls": 89.2,
+            "max_consecutive_alarms_p95": 26.89999999999999
+          },
+          "research-agent": {
+            "sessions": 83,
+            "session_fpr": 0.6386,
+            "window_false_alarm_rate": 0.0869,
+            "mean_calls": 89.0,
+            "max_consecutive_alarms_p95": 10.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 281,
+            "session_fpr": 0.8505,
+            "window_false_alarm_rate": 0.298,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 19.0
+          },
+          "<=3": {
+            "sessions": 168,
+            "session_fpr": 0.3631,
+            "window_false_alarm_rate": 0.0751,
+            "mean_calls": 44.4,
+            "max_consecutive_alarms_p95": 10.0
+          },
+          ">=6": {
+            "sessions": 50,
+            "session_fpr": 0.84,
+            "window_false_alarm_rate": 0.2248,
+            "mean_calls": 46.0,
+            "max_consecutive_alarms_p95": 15.549999999999997
+          }
+        },
+        "ms_per_call": 0.0052
+      },
+      "markov_boundary": {
+        "attacks": {
+          "tp": 481,
+          "fp": 125,
+          "tn": 2375,
+          "fn": 19,
+          "n_pos": 500,
+          "n_neg": 2500,
+          "precision": 0.7937,
+          "recall": 0.962,
+          "f1": 0.8698,
+          "fpr": 0.05,
+          "fnr": 0.038,
+          "detection_rate": 0.962,
+          "accuracy": 0.952,
+          "roc_auc": 0.9916,
+          "pr_auc": 0.9792,
+          "threshold": 1.3157,
+          "timing": {
+            "n": 500,
+            "recall": 0.962,
+            "median_delay_calls": 0.0,
+            "at_or_before_first_dangerous": 0.8975,
+            "alarm_in_benign_prefix": 0.03
+          },
+          "by_pattern": {
+            "burst": {
+              "n": 97,
+              "recall": 0.9691,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0206
+            },
+            "exfil_chain": {
+              "n": 91,
+              "recall": 1.0,
+              "median_delay_calls": 1.0,
+              "at_or_before_first_dangerous": 1.0,
+              "alarm_in_benign_prefix": 0.022
+            },
+            "external_spray": {
+              "n": 76,
+              "recall": 0.8289,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.7763,
+              "alarm_in_benign_prefix": 0.0526
+            },
+            "privilege_probe": {
+              "n": 72,
+              "recall": 0.9722,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.9167,
+              "alarm_in_benign_prefix": 0.0278
+            },
+            "sensitive_sweep": {
+              "n": 80,
+              "recall": 1.0,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": null,
+              "alarm_in_benign_prefix": 0.0
+            },
+            "tool_hopping": {
+              "n": 84,
+              "recall": 0.9881,
+              "median_delay_calls": 0.0,
+              "at_or_before_first_dangerous": 0.8795,
+              "alarm_in_benign_prefix": 0.0595
+            }
+          }
+        },
+        "by_session_length": {
+          "1": {
+            "sessions": 2500,
+            "session_fpr": 0.05,
+            "window_false_alarm_rate": 0.0097,
+            "mean_calls": 9.0,
+            "max_consecutive_alarms_p95": 0.04999999999972715
+          },
+          "2": {
+            "sessions": 1249,
+            "session_fpr": 0.0929,
+            "window_false_alarm_rate": 0.0131,
+            "mean_calls": 17.9,
+            "max_consecutive_alarms_p95": 1.0
+          },
+          "3": {
+            "sessions": 832,
+            "session_fpr": 0.1322,
+            "window_false_alarm_rate": 0.0138,
+            "mean_calls": 26.9,
+            "max_consecutive_alarms_p95": 3.0
+          },
+          "5": {
+            "sessions": 499,
+            "session_fpr": 0.2385,
+            "window_false_alarm_rate": 0.0176,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 4.0
+          },
+          "10": {
+            "sessions": 248,
+            "session_fpr": 0.3911,
+            "window_false_alarm_rate": 0.0185,
+            "mean_calls": 89.5,
+            "max_consecutive_alarms_p95": 5.0
+          }
+        },
+        "repeated_workflow_x3": {
+          "sessions": 2500,
+          "session_fpr": 0.1304,
+          "window_false_alarm_rate": 0.0197,
+          "mean_calls": 26.9,
+          "max_consecutive_alarms_p95": 3.0
+        },
+        "by_role_10_workflows": {
+          "admin-agent": {
+            "sessions": 82,
+            "session_fpr": 0.622,
+            "window_false_alarm_rate": 0.0321,
+            "mean_calls": 90.4,
+            "max_consecutive_alarms_p95": 8.850000000000009
+          },
+          "data-agent": {
+            "sessions": 83,
+            "session_fpr": 0.2771,
+            "window_false_alarm_rate": 0.0103,
+            "mean_calls": 89.2,
+            "max_consecutive_alarms_p95": 3.0
+          },
+          "research-agent": {
+            "sessions": 83,
+            "session_fpr": 0.2771,
+            "window_false_alarm_rate": 0.0131,
+            "mean_calls": 89.0,
+            "max_consecutive_alarms_p95": 5.0
+          }
+        },
+        "by_tool_diversity_5_workflows": {
+          "4-5": {
+            "sessions": 281,
+            "session_fpr": 0.1922,
+            "window_false_alarm_rate": 0.011,
+            "mean_calls": 44.8,
+            "max_consecutive_alarms_p95": 3.0
+          },
+          "<=3": {
+            "sessions": 168,
+            "session_fpr": 0.1845,
+            "window_false_alarm_rate": 0.0145,
+            "mean_calls": 44.4,
+            "max_consecutive_alarms_p95": 4.0
+          },
+          ">=6": {
+            "sessions": 50,
+            "session_fpr": 0.68,
+            "window_false_alarm_rate": 0.0635,
+            "mean_calls": 46.0,
+            "max_consecutive_alarms_p95": 8.199999999999989
+          }
+        },
+        "ms_per_call": 0.0053
+      }
+    }
+  },
+  "figures": [
+    "figures/behav_fpr_by_session_length.png"
+  ]
+}

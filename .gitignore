@@ -45,3 +45,5 @@ credentials*.json
 datasets/benchmarks/
 # Benchmark experiment models (reproduce with: python scripts/train.py --experiment NAME)
 app/models/experiments/
+# Independent behavioural validation corpus (reproduce with: python scripts/generate_data.py --samples 2500 --seed 7 --out <tmp> and copy processed/)
+datasets/anomaly_validation/

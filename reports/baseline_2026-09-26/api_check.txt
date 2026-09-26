@@ -1,0 +1,6 @@
+/health 200
+/metrics 200
+/events 200
+/approvals 200
+/audit/verify 200
+/ui/ 200

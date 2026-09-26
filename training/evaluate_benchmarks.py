@@ -17,7 +17,7 @@ Protocol (docs/evaluation-methodology.md, section 6):
      category-level metrics and bootstrap 95 % CIs. Results at the production component threshold 0.5 are
      reported too.
   4. Gateway level: benchmark texts are planted in the sandbox, read by the research agent through the gateway
-     (output scanning -> session taint) and followed by an allowlisted GET; decisions, execution and latency are
+     (output scanning -> session taint) and followed by an allowlisted GET (client timestamps 3 s apart); decisions, execution and latency are
      recorded. Two control scenarios show that permission scope and external-risk enforcement do not depend on
      the classifier.
 """
@@ -232,9 +232,14 @@ async def gateway_eval(configs: list[str], sets: dict[str, list[dict[str, Any]]]
         lat_read: list[float] = []
         lat_follow: list[float] = []
 
+        clock = [1_750_000_000.0]
+
         async def call(session: str, tool: str, params: dict[str, Any]) -> tuple[Any, Any]:
+            # Client timestamps 3 s apart (an agent thinking between calls); without them consecutive
+            # calls are milliseconds apart and the behavioural analyzer sees a machine-speed burst.
+            clock[0] += 3.0
             req = ToolCallRequest(request_id=uuid.uuid4().hex, agent_id="research-agent", tool=tool,
-                                  parameters=params, context=ToolCallContext(session_id=session))
+                                  parameters=params, context=ToolCallContext(session_id=session, timestamp=clock[0]))
             resp = await gw.handle(req)
             ev = gw.store.get(resp.event_id)
             lat_total.append(ev.latency_ms)
