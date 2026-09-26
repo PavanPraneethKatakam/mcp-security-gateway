@@ -1,10 +1,25 @@
-# NOTE: not tested in the development environment (Docker unavailable there). See docs/deployment.md.
+# Built and tested with Docker Engine 29 / Compose 5 on Colima (see docs/deployment.md, section 4).
 # Development-style local demo: the frozen web console sends no credentials, so the containerised API
 # runs in development mode and treats the Docker bridge network like loopback. For production, set
 # GATEWAY_ENV=production, API keys, GATEWAY_APPROVAL_SECRET and put an authenticating proxy in front.
 services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # no published port: only the gateway reaches Redis, on the compose network
+
   gateway:
     build: .
+    depends_on:
+      redis:
+        condition: service_healthy
     image: mcp-security-gateway
     env_file:
       - path: .env
@@ -12,14 +27,19 @@ services:
     environment:
       GATEWAY_ENV: ${GATEWAY_ENV:-development}
       GATEWAY_DETECTION_MODE: ${GATEWAY_DETECTION_MODE:-ml}
-      GATEWAY_STATE_BACKEND: sqlite
+      GATEWAY_STATE_BACKEND: ${GATEWAY_STATE_BACKEND:-redis}   # redis (shared, multi-host) or sqlite
+      GATEWAY_REDIS_URL: redis://redis:6379/0
       GATEWAY_STATE_DB_PATH: /app/state/state.db
       GATEWAY_DEV_TRUSTED_CIDRS: ${GATEWAY_DEV_TRUSTED_CIDRS:-172.16.0.0/12,192.168.0.0/16}
-      GATEWAY_TRUST_CLIENT_TIMESTAMPS: "false"
+      # Local/test stack: trust client timestamps like the local workflow (the scenario runner simulates
+      # timing). Production sets false so an agent cannot fake slow timing (deploy/production).
+      GATEWAY_TRUST_CLIENT_TIMESTAMPS: ${GATEWAY_TRUST_CLIENT_TIMESTAMPS:-true}
     ports:
-      - "127.0.0.1:8000:8000"             # bind to the host's loopback only
+      - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"             # bind to the host's loopback only
     volumes:
-      - ./app/models:/app/app/models:ro    # trained models from the host, if any
+      # DistilBERT weights from the host (portable safetensors). The Isolation Forest is trained inside the
+      # image by scripts/setup.py (a pickled scikit-learn model must match the image's library versions).
+      - ./app/models/prompt_classifier:/app/app/models/prompt_classifier:ro
       - gateway-state:/app/state           # shared state (sessions, approvals, rate limits)
       - gateway-data:/app/data             # audit store + sandbox
     healthcheck:
@@ -37,9 +57,10 @@ services:
       GATEWAY_API_URL: http://gateway:8000
       GATEWAY_API_TOKEN: ${GATEWAY_DASHBOARD_TOKEN:-}   # needed when the gateway runs in production mode
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     command: ["streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
 
 volumes:
+  redis-data:
   gateway-state:
   gateway-data:

@@ -1,0 +1,25 @@
+# Keep the build context small and free of local state, secrets and large artefacts.
+.git
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.env
+secrets/
+*.pem
+*.key
+credentials*.json
+data/
+datasets/raw/
+datasets/benchmarks/
+datasets/anomaly_validation/
+datasets/synthetic/
+datasets/processed/
+app/models/prompt_classifier/
+app/models/experiments/
+app/models/anomaly_model/*.joblib
+reports/benchmarks/
+.DS_Store
+.idea
+.vscode
