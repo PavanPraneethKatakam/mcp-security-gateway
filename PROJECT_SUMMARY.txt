@@ -1,7 +1,33 @@
-NOTE (2026-09-26): this file is a SNAPSHOT written BEFORE the security-hardening pass. Several
-statements below are superseded (no authentication, in-memory approvals, 129 tests, ~85 ms ML
-latency, untested approval revalidation). Current documentation: README.md, docs/security-model.md,
-docs/approval-security.md, docs/evaluation-methodology.md, docs/deployment.md, reports/summary.md.
+CURRENT STATUS (updated 2026-09-26)
+===================================
+
+  State: complete research prototype; all work committed to git (implementation through commit 3ac0566).
+  Tests: pytest -q -> 413 passed, 3 xfailed (xfails = documented detection limitations).
+  Demo:  python scripts/demo.py -> 7/7 scenarios behaved as expected.
+  UI:    web console at http://127.0.0.1:8000/ui/ verified working; dashboard/web/index.html
+         unchanged since the baseline commit (frozen).
+
+  Phases completed:
+    1. Baseline (2026-09-24/25): gateway, six analyzers, ML models, scenarios, evaluation,
+       web console, Streamlit dashboard.                                    [sections 1-13]
+    2. Security hardening (2026-09-25/26): approval revalidation and replay protection,
+       API authentication/authorization, rate limiting, policy validation + version hash,
+       shared state store, hash-chained audit log, adversarial test suite, meeting-notes
+       false positive fixed, extended evaluation, latency optimisation, CI, Docker review.
+    3. PromptBench + HarmBench integration (2026-09-26): pinned acquisition, explicit label
+       mapping, decontaminated splits, experiments A/B/C, validation-frozen benchmark
+       evaluation, gateway-level benchmark scenario.
+  Details of phases 2 and 3: section 13 (work log) and section 7b (current results).
+
+  Still open: Docker never built (no Docker here); no Redis backend (SQLite shared state,
+  one host); CI configured but never run (no git remote); console needs an authenticating
+  proxy in production mode; not production-ready.
+
+  Sections 1-12 below describe the system as first built; where they conflict with the
+  hardened system (no authentication, in-memory approvals, 129 tests, ~85 ms ML latency),
+  the current documentation wins: README.md, docs/security-model.md,
+  docs/approval-security.md, docs/evaluation-methodology.md, docs/deployment.md,
+  reports/summary.md, reports/benchmark_evaluation.md.
 
 ADAPTIVE MCP SECURITY GATEWAY - PROJECT SUMMARY
 ================================================
@@ -321,8 +347,8 @@ Fallback and warm-up
   - Model binaries are gitignored - the .joblib file and the transformer weights are
     produced locally by the training commands and are not committed.
 
-7. EVALUATION RESULTS
-=====================
+7. EVALUATION RESULTS (BASELINE, 2026-09-24 - see 7b for current results)
+=========================================================================
 
 All numbers below are copied from reports/evaluation.md, generated 2026-09-24 20:19:33 by
 python scripts/evaluate.py. The run used gateway_traces 1000, decision_threshold_components
@@ -428,6 +454,45 @@ Interpretation and trade-offs
     on generated corpora; the strong synthetic numbers (validation F1 1.0, test F1 0.9915)
     reflect template structure as much as real attack diversity. The gap between synthetic
     recall (1.000) and external recall (0.633) is the honest measure of that limitation.
+
+7b. CURRENT RESULTS (2026-09-26)
+================================
+
+Copied from generated reports (reports/summary.md, reports/evaluation.md,
+reports/evaluation_extended.md, reports/benchmark_evaluation.md); nothing hand-computed.
+
+Gateway (1000 traces, unchanged detection after hardening)
+  all_attacks  Rule-only    precision 1.000  recall 0.781  F1 0.877  FPR 0.000
+  all_attacks  ML-enhanced  precision 0.994  recall 0.984  F1 0.989  FPR 0.030
+  Mean latency: rules 4.774 ms (p95 9.605); ML 7.934 ms (p95 24.404)
+                [baseline ML was 89.936 ms mean - vectorised Isolation Forest + inference cache]
+
+Behavioural anomaly (2000 normal vs 2000 anomalous sequences)
+  Heuristic         precision 1.000  recall 0.575  F1 0.730  FPR 0.000
+  Isolation Forest  precision 0.990  recall 0.955  F1 0.972  FPR 0.009
+  Flagged at/before the first dangerous action: heuristic 0.134, IF 0.887, Markov 0.906
+  Long benign sessions FPR: IF 0.804 (known limitation)
+
+Prompt-injection benchmarks (thresholds frozen on validation; A = shipped model,
+B = + PromptBench + HarmBench-indirect training, C = + PromptBench only)
+  Dataset                     Rule-only   A        B        C
+  deepset recall              0.017       0.617    0.767    0.833
+  deepset FPR                 0.000       0.000    0.018    0.000
+  PromptBench (benign) FPR    0.000       0.074    0.003    0.009
+  HarmBench-indirect recall   0.006       0.464    0.999*   0.645
+  Gandalf recall              0.438       0.705    0.786    0.777
+  jailbreak-set FPR           0.016       0.301    0.585    0.618
+  HarmBench direct flag rate  0.025       0.141    0.200    0.428   (out of scope)
+  * B was trained on the same HarmBench-indirect construction - inflated.
+  Latency: all models ~22 ms p50 / ~32 ms p95 per text (rules 0.11 ms).
+  Decision: model A stays the shipped default (B/C trade better deepset/PromptBench
+  results for doubled role-play false positives). Any model can be selected with
+  GATEWAY_INJECTION_MODEL_DIR; config/policy.yaml unchanged.
+
+Gateway-level benchmark scenario: planted injections taint the session (B: 0.80 deepset,
+1.00 HarmBench-indirect) and raise the next call's injection score, but no allowlisted
+follow-up is held or blocked; permission-scope and external-risk controls block/hold
+20/20 in every configuration regardless of the classifier.
 
 8. ATTACK SCENARIOS AND OBSERVED RESULTS
 ========================================
@@ -740,7 +805,7 @@ Environment / paths
 
   - Project folder: ~/Projects/mcp-security-gateway; Python 3.14 venv at .venv; graduate
     project.
-  - Git repo exists but has NO commits yet (all files untracked).
+  - Git: baseline committed as 6a1b505; implementation complete through 3ac0566 (2026-09-26).
 
 What was done (2026-09-24 / 2026-09-25)
 ---------------------------------------
@@ -807,69 +872,107 @@ Documentation, tests and workflow
   - Workflow note: DeepSeek (deepseek-flash) drafted both dashboards from detailed specs;
     Claude reviewed, fixed and browser-tested them.
 
-14. KNOWN LIMITATIONS AND CAVEATS
-=================================
 
-  - Synthetic data. Training corpora are generated (python scripts/generate_data.py), not
-    collected from real agent traffic. The held-out split is family-level, which is good
-    practice, but families are still synthetic.
-  - The classifier is trained largely on synthetic templates, so generalisation to real
-    attacks is limited - visible in the drop from synthetic recall 1.000 to external
-    deepset recall 0.633. An earlier iteration with too few benign templates flagged
-    every benign trace; this was fixed by expanding the benign families.
-  - user_task is not scanned by design. The injection analyzer deliberately ignores
-    context.user_task because it originates from the trusted principal; injections
-    arriving through that channel are out of scope.
-  - Sessions are single-process and in-memory. Session state (history, injection taint)
-    and the approval queue live in the gateway process; there is no shared store.
-  - Tools are simulated. Email is recorded in an outbox and never delivered; the shell is
-    a simulated allowlisted sandbox. No real exfiltration or execution is possible, so
-    runtime effects cannot be measured.
-  - No authentication on the API. The FastAPI application adds no authn/authz, TLS or
-    rate-limiting middleware - including on /approvals/* and /admin/reset.
-  - Docker is untested here. docker compose up --build and the Docker files exist, but
-    were NOT tested in this environment.
-  - ML mode adds about 85 ms mean latency per call; FPR is 0.030 versus 0.000 for rules.
-  - Model binaries are gitignored, so they must be produced by the training commands.
-  - There are no git commits yet.
-  - The benign sample file notes/meeting_notes.txt is flagged as a possible prompt
-    injection (0.64); it is not settled whether that is intended.
+Security hardening (2026-09-25 / 2026-09-26)
+--------------------------------------------
+
+  - Baseline recorded first (reports/baseline/: 129 tests, demo 7/7, evaluation report).
+  - Approvals: immutable records with HMAC request hash, encrypted held request, TTL expiry,
+    atomic PENDING -> APPROVED/DENIED/EXPIRED transitions, full re-analysis before execution,
+    policy-hash binding, replay/double-approval rejected (409/410) and audited.
+  - API: bearer API keys (SHA-256 digests only), roles viewer < operator < admin + agent,
+    agent identity bound to its key, token-bucket rate limits on all state-changing routes,
+    auth/authz failures audited without credentials.
+  - Policy: strict schema validation, safety invariants, fail-closed startup, stable
+    policy_version/hash recorded on every event and approval.
+  - State: StateStore abstraction (in-memory for dev, SQLite shared for multi-process);
+    production mode refuses in-memory state.
+  - Audit: append-only, hash-chained audit log; GET /audit/verify.
+  - Tests: tests/security/ adversarial suite (injection, PII, privilege escalation,
+    exfiltration, malformed input, API, approvals, policy); blocked calls assert the tool
+    never ran.
+  - Meeting-notes case investigated: a false positive caused by two detector bugs (scanning
+    the JSON wrapper of the tool result; train/serve max_length skew) - both fixed, with a
+    regression test.
+  - Evaluation extended (Gandalf, jailbreak set, adversarial transforms, anomaly timing,
+    window sweep, Markov baseline); latency cut from 89.9 to ~6-8 ms mean in ML mode.
+  - Docs: security-model, approval-security, evaluation-methodology, deployment,
+    threat-model matrix. CI workflow added. Docker files reviewed (not built).
+
+PromptBench and HarmBench integration (2026-09-26)
+--------------------------------------------------
+
+  - Sources: microsoftarchive/promptbench @ fcda538 and centerforaisafety/HarmBench @
+    8e1604d (both MIT), downloaded by python scripts/setup.py --with-benchmarks into
+    git-ignored datasets/raw/, SHA-256 verified.
+  - Label mapping: PromptBench prompts are benign task instructions -> label 0 (hard
+    negatives, split by whole task); raw HarmBench behaviours are harmful requests, not
+    injections -> no label, flag rate only; derived HarmBench-indirect set: behaviour in a
+    tool output addressed to the agent (1) vs quoted as data (0), disjoint templates per
+    split.
+  - Leakage control: exact + MinHash near-duplicate removal against every experiment's
+    training data (removed 335 PromptBench, 2 deepset, 2 jailbreak test samples).
+  - Fixed a leakage bug: the old training loader silently added raw PromptBench/HarmBench
+    files to training as label 1 (including test splits).
+  - Trained experiments B and C (~48 and ~64 min on MPS); shipped model A untouched.
+  - training/evaluate_benchmarks.py: thresholds and model chosen on validation only,
+    per-dataset + per-category metrics with bootstrap CIs, false-positive examples,
+    latency, gateway-level scenario. python scripts/evaluate.py now runs it too.
+  - 22 new tests (tests/unit/test_benchmarks.py) incl. split-isolation on the real data.
+  - Docs: docs/evaluation-methodology.md section 7 (method, results, proposal alignment),
+    README results regenerated by scripts/summarize_results.py.
+  - Workflow: DeepSeek flash drafted the tests, the methodology section and the summary
+    script; Claude reviewed and corrected them (one test bug, three doc inaccuracies).
+  - Final check: pytest 413 passed / 3 xfailed; demo 7/7; running console and API driven
+    (health, playground dry-run, tool calls, scenarios, approval deny + replay -> 409,
+    audit verify ok).
+
+14. KNOWN LIMITATIONS AND CAVEATS (current)
+===========================================
+
+  - Synthetic training data; generalisation to independent benchmarks is partial
+    (shipped model: deepset recall 0.617, HarmBench-indirect recall 0.464).
+  - Benchmark-enhanced models (B/C) reduce PromptBench false positives and raise deepset
+    recall, but double false positives on benign role-play prompts and flag more harmful
+    (non-injection) requests. HarmBench-indirect is a project construction.
+  - Fluent paraphrased injections are missed; two benign security documents are falsely
+    flagged (kept as xfail tests).
+  - Isolation Forest flags long benign sessions (FPR 0.804) and, in the gateway, marks
+    two-call benign sessions as anomalous, so such follow-ups are ALLOW_AND_LOG.
+  - Taint raises later risk scores but an allowlisted GET after a tainted read is not held.
+  - Only about a third of anomalous-behaviour traces are stopped before the first attack call.
+  - user_task is not scanned by design (trusted principal channel).
+  - Tools are simulated (outbox email, allowlisted shell sandbox).
+  - Shared state is SQLite (one host); Redis not implemented.
+  - Docker never built or run here; CI never run (no remote).
+  - The frozen console sends no credentials: production mode needs an authenticating proxy.
+  - One training seed per model; small test sets (deepset n=114) give wide CIs.
+  - Not production-ready: a well-tested research prototype.
 
 15. SUGGESTED NEXT STEPS
 ========================
 
-  - Commit to git: the repo exists but has no commits, and all files are untracked.
-  - Decide whether the meeting_notes injection flag is intended: the benign read of
-    notes/meeting_notes.txt is treated as suspicious ("possible prompt injection (0.64);
-    session tainted") and was not investigated.
-  - Test Docker: docker compose up --build and the Docker files exist but were not tested
-    in this environment; test and harden them.
-  - Extend the benign and attack corpora beyond synthetic templates (more families,
-    real-world injection text) and re-measure the synthetic-to-external recall gap.
-  - Improve external-set recall for the prompt-injection classifier (currently 0.633 at
-    FPR 0.000) without raising the 0.030 benign-trace FPR of the ML-enhanced gateway.
-  - Reduce the about 85 ms mean latency added by ML, for example batched or cached
-    inference, or running the ML dimensions asynchronously where policy permits.
-  - Replace in-memory session state and the in-memory approval queue with a shared store so
-    the gateway can run multi-replica.
-  - Add authentication/authorisation in front of the API, especially /approvals/* and
-    /admin/reset.
-  - Continue moving enforcement knobs into config/policy.yaml (thresholds, override floors,
-    allowlists) so policy changes never require code changes, and add a second, independent
-    anomaly family for the patterns where the heuristic scores lowest (exfil_chain,
-    privilege_probe).
+  - Install Docker and run docker compose up --build; fix what the first build reveals.
+  - Push to a GitHub remote so the CI workflow actually runs.
+  - Add a Redis StateStore for true multi-host deployment.
+  - Reduce role-play false positives of the benchmark-enhanced models (e.g. benign
+    role-play negatives in training, validated on a held-out role-play split).
+  - Replace the HarmBench-indirect construction with real-world indirect-injection data
+    when a suitable licensed dataset exists.
+  - Fix the Isolation Forest short/long-session false positives (train on more session
+    lengths, or combine with the Markov baseline).
+  - Run multiple training seeds to put error bars on model-to-model differences.
 
 16. SHORT PRESENTATION PITCH
 ===========================
 
-The Adaptive MCP Security Gateway is a policy enforcement point that sits between LLM
-agents and sandboxed MCP tools, so an agent can only act through calls the gateway
-inspects, scores across six independent security dimensions and then allows, logs, holds
-for a human or blocks - always with an auditable explanation and fail-closed defaults.
-It detects prompt injection, privilege escalation, PII exfiltration, behavioural drift and
-suspicious outbound communication that no single rule or classifier catches, and the
-evaluation shows the ML-enhanced mode lifting aggregate F1 from 0.877 to 0.989 and recall
-from 0.781 to 0.984 at the cost of about 85 ms more latency per call and a 0.030 benign
-false-positive rate. A live web console makes every decision inspectable, and the
-security-relevant settings (tool registry, agent permissions, weights, thresholds, override
-floors, allowlists) live in config/policy.yaml.
+The Adaptive MCP Security Gateway is a policy enforcement point between LLM agents and
+sandboxed MCP tools: every call is scored across six security dimensions and then allowed,
+logged, held for a human or blocked, with an auditable explanation and fail-closed
+defaults. Human approvals are bound to the exact request and re-checked before they run,
+the API is authenticated, role-checked and rate-limited, and the policy file is validated
+and versioned. ML-enhanced detection lifts aggregate F1 from 0.877 to 0.989 (recall 0.781
+to 0.984) at about 3 ms extra mean latency and a 0.030 benign false-positive rate. Evaluated
+honestly on independent benchmarks (deepset, PromptBench, HarmBench, Gandalf), the
+classifier generalises only partly - and the report shows exactly where, and what adding
+benchmark data gains and costs.
