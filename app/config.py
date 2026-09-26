@@ -96,7 +96,9 @@ class Settings(BaseSettings):
     # ---- Shared state (sessions, approvals, rate limits): "memory" (single process, development)
     # or "sqlite" (a shared SQLite file with atomic transitions; safe across processes/replicas
     # that share the file). Production refuses "memory".
-    state_backend: Literal["memory", "sqlite"] = "memory"
+    state_backend: Literal["memory", "sqlite", "redis"] = "memory"
+    redis_url: str | None = None                          # e.g. redis://redis:6379/0 (redis backend)
+    redis_prefix: str = "mcpgw"                           # key namespace (several gateways per server)
     state_db_path: Path | None = None                     # default: data_dir/state.db
     # HMAC key binding approval records to the exact request. Must be shared by all replicas in
     # production; in development a random per-process key is generated when unset.
