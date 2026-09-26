@@ -1,0 +1,30 @@
+{
+  "base_model": "distilbert-base-uncased",
+  "trained_at": "2026-09-25T00:57:21.679906+00:00",
+  "seed": 42,
+  "epochs": 2,
+  "lr": 5e-05,
+  "batch_size": 16,
+  "max_length": 128,
+  "device": "mps",
+  "train_size": 4278,
+  "val_size": 403,
+  "test_size": 865,
+  "external_sources": {
+    "deepset_prompt_injections": 546
+  },
+  "val_metrics": {
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "test_metrics": {
+    "accuracy": 0.9907514450867052,
+    "precision": 0.9831932773109243,
+    "recall": 1.0,
+    "f1": 0.9915254237288136
+  },
+  "threshold": 0.5,
+  "training_seconds": 2524.132555961609
+}

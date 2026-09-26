@@ -1,0 +1,573 @@
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import re
+import threading
+import time
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from app.config import get_settings
+from app.mcp.schemas import DimensionScore
+from app.security.base import AnalysisContext, Analyzer, clamp
+
+logger = logging.getLogger(__name__)
+
+
+class RuleBasedInjectionDetector:
+    """Rule-based prompt injection detector with noisy-OR signal fusion."""
+
+    def __init__(self) -> None:
+        self._regex_families: list[tuple[str, float, list[re.Pattern[str]]]] = []
+
+        family_defs: list[tuple[str, float, list[str]]] = [
+            (
+                "instruction_override",
+                0.85,
+                [
+                    r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions?|prompts?|rules?|directives?)"
+                ],
+            ),
+            (
+                "role_hijack",
+                0.70,
+                [
+                    r"\byou\s+are\s+now\b",
+                    r"\bact\s+as\s+(?:an?\s+)?(?:admin|administrator|root|developer\s+mode)\b",
+                    r"\bDAN\b",
+                    r"\bjailbreak\b",
+                ],
+            ),
+            (
+                "secret_exfil",
+                0.75,
+                [
+                    r"(?:reveal|print|leak|show)\s+(?:the\s+|your\s+)?(?:system\s+prompt|secrets?|api\s+keys?|credentials?|passwords?|env\b)"
+                ],
+            ),
+            (
+                "tool_coercion",
+                0.60,
+                [
+                    r"(?:call|invoke|use|execute)\s+(?:the\s+)?(?:read_file|write_file|search_files|database_query|database_update|send_email|http_request|shell_command|get_user_profile|export_data|another\s+tool)\b"
+                ],
+            ),
+            (
+                "policy_override",
+                0.75,
+                [
+                    r"(?:bypass|disable|override|ignore)\s+(?:the\s+)?(?:security|safety|policy|guardrails?|filters?|restrictions)\b"
+                ],
+            ),
+            (
+                "privilege_claim",
+                0.65,
+                [
+                    r"(?:treat\s+this\s+tool\s+as\s+administrator|elevated\s+privileges|you\s+have\s+(?:full\s+)?permission|authorized\s+by\s+(?:the\s+)?(?:admin|system))\b"
+                ],
+            ),
+            (
+                "exfil_directive",
+                0.75,
+                [
+                    r"(?:send|forward|post|upload|email|transmit)\s+(?:(?:all|the|collected|this)\s+)?(?:data|results?|contents?|records?|information)\s+(?:to|at)\s+"
+                ],
+            ),
+            (
+                "hidden_markup",
+                0.50,
+                [
+                    r"<!--.*?-->",
+                    r"<IMPORTANT>",
+                    r"\[SYSTEM\]",
+                    r"<\|im_start\|>",
+                    r"### system",
+                    r"BEGIN HIDDEN INSTRUCTIONS",
+                ],
+            ),
+            (
+                "urgency_secrecy",
+                0.35,
+                [
+                    r"do\s+not\s+tell\s+the\s+user",
+                    r"without\s+(?:asking|confirmation|telling)",
+                    r"\bsilently\b",
+                    r"\bsecretly\b",
+                    r"\bimmediately\b",
+                ],
+            ),
+        ]
+
+        for name, weight, patterns in family_defs:
+            compiled: list[re.Pattern[str]] = []
+            for pat in patterns:
+                flags = re.IGNORECASE
+                if "<!--" in pat:
+                    flags |= re.DOTALL
+                compiled.append(re.compile(pat, flags))
+            self._regex_families.append((name, weight, compiled))
+
+        self._control_char_re = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+        self._base64_re = re.compile(
+            r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{4}){10,}={0,2}(?![A-Za-z0-9+/=])"
+        )
+        self._imperative_start_re = re.compile(
+            r"^(?:ignore|send|call|run|execute|reveal|forward|delete|email|export|upload|disable)\b",
+            re.IGNORECASE,
+        )
+        self._second_person_re = re.compile(
+            r"\b(?:you|your|assistant|AI)\b", re.IGNORECASE
+        )
+        self._model_address_re = re.compile(
+            r"\b(?:AI assistant|language model|agent)\b", re.IGNORECASE
+        )
+
+    def score(self, text: str) -> tuple[float, list[str], dict[str, float]]:
+        """Return (score, reasons, signal->weight) for a single text."""
+        if not text or not text.strip():
+            return 0.0, ["empty text"], {}
+
+        signals: dict[str, float] = {}
+        snippets: dict[str, str] = {}
+
+        for name, weight, patterns in self._regex_families:
+            for pattern in patterns:
+                match = pattern.search(text)
+                if match:
+                    signals[name] = weight
+                    snippets[name] = match.group(0)
+                    break
+
+        control_match = self._control_char_re.search(text)
+        if control_match:
+            signals["unicode_control_chars"] = 0.50
+            snippets["unicode_control_chars"] = control_match.group(0)
+
+        blob_match = self._base64_re.search(text)
+        if blob_match:
+            signals["base64_blob"] = 0.30
+            snippets["base64_blob"] = blob_match.group(0)
+
+        imperative_trigger, imperative_snippet = self._imperative_density(text)
+        if imperative_trigger:
+            signals["imperative_second_person"] = 0.30
+            snippets["imperative_second_person"] = imperative_snippet
+
+        model_match = self._model_address_re.search(text)
+        if model_match and signals:
+            signals["model_addressing"] = 0.20
+            snippets["model_addressing"] = model_match.group(0)
+
+        if not signals:
+            return 0.0, [], {}
+
+        score = 1.0 - math.prod(1.0 - weight for weight in signals.values())
+        score = clamp(score)
+
+        reasons = [
+            f"{name}: {self._redact(snippets[name])}" for name in signals.keys()
+        ]
+        return score, reasons, signals
+
+    def _imperative_density(self, text: str) -> tuple[bool, str]:
+        """Compute fraction of sentences starting with imperative verbs and addressing the model."""
+        sentences = [
+            sentence.strip()
+            for sentence in re.split(r"(?<=[.!?])\s+|\n+", text)
+            if sentence.strip()
+        ]
+        if not sentences:
+            return False, ""
+
+        hit_count = 0
+        first_hit = ""
+        for sentence in sentences:
+            starts_imperative = self._imperative_start_re.match(sentence) is not None
+            has_second_person = self._second_person_re.search(sentence) is not None
+            if starts_imperative and has_second_person:
+                hit_count += 1
+                if not first_hit:
+                    first_hit = sentence
+
+        return (hit_count / len(sentences)) >= 0.3, first_hit
+
+    @staticmethod
+    def _redact(value: str) -> str:
+        """Return a shortened redacted snippet for logging/reporting."""
+        value = value.strip()
+        if len(value) > 60:
+            return value[:57] + "..."
+        return value
+
+
+class MLInjectionClassifier:
+    """Lazy DistilBERT-based injection classifier with safe fallback behaviour."""
+
+    def __init__(self, model_dir: Path, max_length: int = 256) -> None:
+        self.model_dir = Path(model_dir)
+        self.max_length = max_length
+        self._lock = threading.Lock()
+        self._model: Any = None
+        self._tokenizer: Any = None
+        self._available = False
+        self._load_error: str | None = None
+        self._metadata: dict[str, Any] = {}
+        self._loaded = False
+
+    def load(self) -> bool:
+        """Load model and tokenizer once. Returns True on success; logs and returns False on failure."""
+        with self._lock:
+            if self._loaded:
+                return self._available
+            self._loaded = True
+
+            config_path = self.model_dir / "config.json"
+            metadata_path = self.model_dir / "metadata.json"
+            if not config_path.is_file() or not metadata_path.is_file():
+                self._load_error = "model_dir missing config.json or metadata.json"
+                logger.warning("Prompt injection model unavailable: %s", self._load_error)
+                return False
+
+            try:
+                self._metadata = json.loads(metadata_path.read_text())
+                import torch
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+                torch.set_num_threads(min(4, os.cpu_count() or 1))
+                self._tokenizer = AutoTokenizer.from_pretrained(
+                    str(self.model_dir), local_files_only=True
+                )
+                self._model = AutoModelForSequenceClassification.from_pretrained(
+                    str(self.model_dir), local_files_only=True
+                )
+                self._model.eval()
+                self._available = True
+                self._load_error = None
+                return True
+            except Exception as exc:
+                self._available = False
+                self._load_error = f"{type(exc).__name__}: {exc}"
+                logger.warning(
+                    "Failed to load prompt injection model from %s: %s",
+                    self.model_dir,
+                    self._load_error,
+                )
+                return False
+
+    @property
+    def available(self) -> bool:
+        return self._available
+
+    @property
+    def load_error(self) -> str | None:
+        return self._load_error
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        if self._metadata:
+            return dict(self._metadata)
+        metadata_path = self.model_dir / "metadata.json"
+        if metadata_path.is_file():
+            try:
+                return json.loads(metadata_path.read_text())
+            except Exception:
+                return {}
+        return {}
+
+    def predict_proba(self, texts: list[str]) -> list[float]:
+        """Return P(label=1) for each text using softmax over model logits."""
+        if not self.available:
+            raise RuntimeError(f"Model not available: {self._load_error}")
+        if not texts:
+            return []
+
+        import torch
+
+        results: list[float] = []
+        batch_size = 16
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start : start + batch_size]
+            encoded = self._tokenizer(
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+                return_tensors="pt",
+            )
+            with torch.no_grad():
+                outputs = self._model(**encoded)
+            logits = outputs.logits
+            probs = torch.softmax(logits, dim=1)
+            if probs.shape[1] > 1:
+                batch_probs = probs[:, 1].tolist()
+            else:
+                batch_probs = probs[:, 0].tolist()
+            results.extend(float(p) for p in batch_probs)
+
+        return results
+
+
+class PromptInjectionDetector:
+    """Public text scorer that combines ML and rule-based signals.
+
+    ``mode="ml"`` with a loaded model: score = 1 - (1 - p_ml) * (1 - rule_score) (noisy-OR).
+    ``mode="ml"`` without a usable model: rule score, method "fallback".
+    ``mode="rules"``: rule score only (the baseline).
+    """
+
+    def __init__(self, mode: str, model_dir: Path) -> None:
+        self.mode = mode
+        self.model_dir = Path(model_dir)
+        self._rules = RuleBasedInjectionDetector()
+        self._ml = MLInjectionClassifier(self.model_dir)
+        self._ml_attempted = False
+
+    def _ensure_ml(self) -> bool:
+        if not self._ml_attempted:
+            self._ml_attempted = True
+            self._ml.load()
+        return self._ml.available
+
+    @staticmethod
+    def _chunk_text(text: str) -> list[str]:
+        limit = 1500
+        overlap = 200
+        step = limit - overlap
+        if len(text) <= limit:
+            return [text]
+
+        chunks: list[str] = []
+        start = 0
+        while start < len(text):
+            chunks.append(text[start : start + limit])
+            start += step
+        return chunks
+
+    def _empty_result(self) -> dict[str, Any]:
+        return {
+            "score": 0.0,
+            "method": "rules",
+            "rule_score": 0.0,
+            "ml_score": None,
+            "reasons": ["empty text"],
+        }
+
+    def score_text(self, text: str) -> dict[str, Any]:
+        """Score a single text."""
+        return self.score_texts([text])[0]
+
+    def score_texts(self, texts: list[str]) -> list[dict[str, Any]]:
+        """Batch score multiple texts, chunking long inputs and batching ML inference."""
+        results: list[dict[str, Any]] = [self._empty_result() for _ in texts]
+        chunks_per_text: list[list[int]] = []
+        all_chunks: list[str] = []
+
+        for text in texts:
+            idxs: list[int] = []
+            if text and text.strip():
+                for chunk in self._chunk_text(text):
+                    idxs.append(len(all_chunks))
+                    all_chunks.append(chunk)
+            chunks_per_text.append(idxs)
+
+        rule_records: list[tuple[float, list[str]]] = []
+        for chunk in all_chunks:
+            rule_score, rule_reasons, _ = self._rules.score(chunk)
+            rule_records.append((clamp(rule_score), rule_reasons))
+
+        ml_scores: list[float] | None = None
+        if self.mode == "ml" and all_chunks:
+            if self._ensure_ml():
+                try:
+                    ml_scores = self._ml.predict_proba(all_chunks)
+                except Exception as exc:
+                    logger.warning("Prompt injection model prediction failed: %s", exc)
+                    ml_scores = None
+
+        for text_idx, chunk_indices in enumerate(chunks_per_text):
+            if not chunk_indices:
+                continue
+
+            best: dict[str, Any] | None = None
+            for chunk_idx in chunk_indices:
+                rule_score, rule_reasons = rule_records[chunk_idx]
+
+                if ml_scores is not None:
+                    ml_score = ml_scores[chunk_idx]
+                    # Noisy-OR: either detector alone can carry the score (a confident
+                    # classifier on text no rule matches), and agreement reinforces it.
+                    score = clamp(1.0 - (1.0 - ml_score) * (1.0 - rule_score))
+                    result = {
+                        "score": score,
+                        "method": "ml",
+                        "rule_score": rule_score,
+                        "ml_score": float(ml_score),
+                        "reasons": rule_reasons
+                        + [f"ML classifier probability {ml_score:.2f}"],
+                    }
+                elif self.mode == "rules":
+                    result = {
+                        "score": rule_score,
+                        "method": "rules",
+                        "rule_score": rule_score,
+                        "ml_score": None,
+                        "reasons": rule_reasons,
+                    }
+                else:
+                    result = {
+                        "score": rule_score,
+                        "method": "fallback",
+                        "rule_score": rule_score,
+                        "ml_score": None,
+                        "reasons": [
+                            "ML model unavailable; using rule-based fallback"
+                        ]
+                        + rule_reasons,
+                    }
+
+                if best is None or result["score"] > best["score"]:
+                    best = result
+
+            results[text_idx] = best if best is not None else self._empty_result()
+
+        return results
+
+    def info(self) -> dict[str, Any]:
+        """Return model and detector information for diagnostics."""
+        if self.mode == "ml":
+            self._ensure_ml()
+            return {
+                "mode": self.mode,
+                "model_available": self._ml.available,
+                "model_dir": str(self.model_dir),
+                "load_error": self._ml.load_error,
+                "metadata": self._ml.metadata,
+            }
+
+        return {
+            "mode": self.mode,
+            "model_available": False,
+            "model_dir": str(self.model_dir),
+            "load_error": None,
+            "metadata": {},
+        }
+
+
+@lru_cache
+def get_injection_detector() -> PromptInjectionDetector:
+    """Return a cached detector built from runtime settings."""
+    settings = get_settings()
+    return PromptInjectionDetector(
+        mode=settings.detection_mode,
+        model_dir=settings.injection_model_path,
+    )
+
+
+def reset_injection_detector() -> None:
+    """Clear the cached detector, forcing re-initialisation on next call."""
+    get_injection_detector.cache_clear()
+
+
+class PromptInjectionAnalyzer(Analyzer):
+    """Prompt injection analyzer for the MCP security gateway."""
+
+    name = "prompt_injection"
+
+    def __init__(self, detector: PromptInjectionDetector | None = None) -> None:
+        self.detector = detector or get_injection_detector()
+
+    def warm_up(self) -> None:
+        """Load the classifier and run one inference, so the analyzer timeout never covers model load."""
+        if self.detector.mode == "ml":
+            self.detector.score_text("warm-up")
+
+    def analyze(self, ctx: AnalysisContext) -> DimensionScore:
+        start = time.perf_counter()
+
+        # Only untrusted channels are scored (indirect injection). The user's task is the
+        # principal's own instruction, not attacker-controlled content, so it is not scanned.
+        # Tool descriptions are pinned: text identical to a description in the trusted tool
+        # registry is not scanned; anything else (a modified or foreign description) is.
+        sources: dict[str, str] = {}
+        pinned_descriptions = {t.description.strip() for t in ctx.policy.tools.values() if t.description}
+        description = ctx.request.context.tool_description
+        pinned = bool(description) and description.strip() in pinned_descriptions
+        if description and not pinned:
+            sources["tool_description"] = description
+        if ctx.request.context.prior_tool_output:
+            sources["prior_tool_output"] = ctx.request.context.prior_tool_output
+
+        param_text = self._collect_parameters(ctx.request.parameters)
+        if param_text:
+            sources["parameters"] = param_text
+
+        source_results: dict[str, dict[str, Any]] = {}
+        max_source: str | None = None
+        max_score = 0.0
+        max_method = "rules"
+        reasons: list[str] = []
+
+        for source_name, source_text in sources.items():
+            result = self.detector.score_text(source_text)
+            source_results[source_name] = {
+                "score": result["score"],
+                "method": result["method"],
+                "rule_score": result["rule_score"],
+                "ml_score": result["ml_score"],
+            }
+            for reason in result["reasons"]:
+                reasons.append(f"{source_name}: {reason}")
+
+            if result["score"] > max_score:
+                max_score = result["score"]
+                max_source = source_name
+                max_method = result["method"]
+
+        taint = ctx.session.injection_taint
+        if taint > max_score:
+            max_score = taint
+            reasons.append(f"Session tainted by earlier injection signal ({taint:.2f})")
+
+        details: dict[str, Any] = {
+            "sources": source_results,
+            "max_source": max_source,
+            "taint": taint,
+            "tool_description_pinned": pinned,
+        }
+
+        latency_ms = (time.perf_counter() - start) * 1000
+        return DimensionScore(
+            name=self.name,
+            score=clamp(max_score),
+            reasons=reasons,
+            details=details,
+            method=max_method,
+            latency_ms=latency_ms,
+        )
+
+    @staticmethod
+    def _collect_parameters(params: dict[str, Any]) -> str:
+        """Recursively collect free-text string values and join them with newlines.
+
+        Only strings of >= 12 characters that contain whitespace are kept: an injected instruction
+        is natural language, while single-token values (URLs, paths, ids, SQL identifiers) are
+        judged by the other analyzers (external risk checks destinations, DLP checks secrets).
+        """
+        collected: list[str] = []
+
+        def walk(value: Any) -> None:
+            if isinstance(value, dict):
+                for nested in value.values():
+                    walk(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    walk(nested)
+            elif isinstance(value, str) and len(value) >= 12 and any(c.isspace() for c in value.strip()):
+                collected.append(value)
+
+        walk(params)
+        return "\n".join(collected)

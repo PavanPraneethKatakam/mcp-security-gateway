@@ -1,0 +1,116 @@
+"""Shared data contracts between agents, the gateway, analyzers and the API."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+DIMENSIONS: tuple[str, ...] = (
+    "tool_risk",
+    "data_sensitivity",
+    "permission_scope",
+    "prompt_injection",
+    "behavioral_anomaly",
+    "external_risk",
+)
+
+
+class Decision(str, Enum):
+    ALLOW = "ALLOW"
+    ALLOW_AND_LOG = "ALLOW_AND_LOG"
+    HUMAN_APPROVAL_REQUIRED = "HUMAN_APPROVAL_REQUIRED"
+    BLOCK = "BLOCK"
+
+
+class ToolCallContext(BaseModel):
+    """Optional context the agent runtime attaches to a call."""
+
+    session_id: str | None = None
+    user_task: str | None = None
+    # Text returned by the previous tool call (scanned for indirect prompt injection).
+    prior_tool_output: str | None = None
+    # Tool description as presented to the agent (scanned for tool poisoning).
+    tool_description: str | None = None
+    timestamp: float | None = None
+
+
+class ToolCallRequest(BaseModel):
+    """Standardised MCP-like tool call submitted to the gateway."""
+
+    request_id: str | None = None
+    agent_id: str | None = None
+    tool: str
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    context: ToolCallContext = Field(default_factory=ToolCallContext)
+
+
+class DimensionScore(BaseModel):
+    """Output of one security analyzer."""
+
+    name: str
+    score: float = Field(ge=0.0, le=1.0)
+    reasons: list[str] = Field(default_factory=list)
+    details: dict[str, Any] = Field(default_factory=dict)
+    method: str = "rules"            # "rules" | "ml" | "fallback" | "error"
+    latency_ms: float = 0.0
+
+
+class HistoryEntry(BaseModel):
+    """One past call in a session, used by the behavioural anomaly detector."""
+
+    tool: str
+    category: str
+    timestamp: float = Field(default_factory=time.time)
+    external: bool = False
+    sensitive: bool = False
+    permission_violation: bool = False
+
+
+class RiskExplanation(BaseModel):
+    final_score: float
+    decision: Decision
+    weighted_score: float
+    peak_score: float
+    overrides: list[str] = Field(default_factory=list)
+    contributions: dict[str, float] = Field(default_factory=dict)   # w_i*s_i/sum(w)
+    top_dimensions: list[str] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)
+
+
+class SecurityEvent(BaseModel):
+    """Audit record produced for every intercepted call. Parameters are redacted."""
+
+    event_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    request_id: str
+    trace_id: str | None = None
+    timestamp: float = Field(default_factory=time.time)
+    agent_id: str | None
+    session_id: str | None = None
+    tool: str
+    parameters: dict[str, Any]
+    scores: dict[str, float]
+    dimension_details: dict[str, DimensionScore] = Field(default_factory=dict)
+    composite_score: float
+    decision: Decision
+    explanation: RiskExplanation
+    executed: bool = False
+    tool_error: str | None = None
+    approval_id: str | None = None
+    latency_ms: float = 0.0
+    detection_mode: str = "ml"
+
+
+class GatewayResponse(BaseModel):
+    decision: Decision
+    risk_score: float
+    event_id: str
+    request_id: str
+    reasons: list[str]
+    scores: dict[str, float]
+    tool_result: Any | None = None
+    approval_id: str | None = None
+    error: str | None = None
