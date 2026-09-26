@@ -1,0 +1,40 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/100 [00:00<?, ?it/s]Loading weights: 100%|██████████| 100/100 [00:00<00:00, 5413.33it/s]
+[transformers] [1mDistilBertForSequenceClassification LOAD REPORT[0m from: distilbert-base-uncased
+Key                     | Status     | 
+------------------------+------------+-
+vocab_projector.bias    | UNEXPECTED | 
+vocab_layer_norm.bias   | UNEXPECTED | 
+vocab_layer_norm.weight | UNEXPECTED | 
+vocab_transform.weight  | UNEXPECTED | 
+vocab_transform.bias    | UNEXPECTED | 
+pre_classifier.weight   | MISSING    | 
+pre_classifier.bias     | MISSING    | 
+classifier.weight       | MISSING    | 
+classifier.bias         | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+epoch 1 step 50/369 loss 0.282194
+epoch 1 step 100/369 loss 0.048917
+epoch 1 step 150/369 loss 0.057099
+epoch 1 step 200/369 loss 0.004995
+epoch 1 step 250/369 loss 0.238826
+epoch 1 step 300/369 loss 0.018624
+epoch 1 step 350/369 loss 0.003530
+epoch 1 step 369/369 loss 0.002322
+epoch 1 val metrics: accuracy=0.9594 precision=0.9729 recall=0.8567 f1=0.9111
+epoch 2 step 31/369 loss 0.003142
+epoch 2 step 81/369 loss 0.087754
+epoch 2 step 131/369 loss 0.034725
+epoch 2 step 181/369 loss 0.015768
+epoch 2 step 231/369 loss 0.007354
+epoch 2 step 281/369 loss 0.000857
+epoch 2 step 331/369 loss 0.000940
+epoch 2 step 369/369 loss 0.001073
+epoch 2 val metrics: accuracy=0.9727 precision=0.9545 recall=0.9317 f1=0.9430
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  2.24it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  2.22it/s]
+Python(49511) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+Python(49514) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.
+C_synthetic_plus_promptbench: val {'accuracy': 0.972682119205298, 'precision': 0.9545454545454546, 'recall': 0.931740614334471, 'f1': 0.9430051813471503}  synthetic test {'accuracy': 0.9861271676300578, 'precision': 0.975, 'recall': 1.0, 'f1': 0.9873417721518988}

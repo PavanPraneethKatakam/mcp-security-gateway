@@ -3,6 +3,12 @@
     python scripts/train.py --model injection   # DistilBERT prompt-injection classifier
     python scripts/train.py --model anomaly     # Isolation Forest behavioural model
     python scripts/train.py --model all
+    python scripts/train.py --experiment B_synthetic_plus_benchmarks   # benchmark experiment (see below)
+
+Benchmark experiments (docs/evaluation-methodology.md, section 6) train the same recipe as the shipped model
+plus the decontaminated benchmark TRAIN portions built by ``python scripts/setup.py --with-benchmarks``; epochs
+are selected on the combined validation set. They are written to app/models/experiments/<name>/ and never
+overwrite the shipped model.
 
 Artifacts go to app/models/prompt_classifier/ and app/models/anomaly_model/ (git-ignored).
 Run scripts/generate_data.py first.
@@ -40,6 +46,27 @@ def train_injection(args: argparse.Namespace) -> dict:
                  max_length=args.max_length, seed=args.seed, max_train=args.max_train)
 
 
+def train_experiment(args: argparse.Namespace) -> dict:
+    import hashlib
+
+    from training.benchmarks import BENCH_DIR, EXPERIMENT_TRAIN, VAL_SETS, load_built, training_records
+    from training.train_prompt_classifier import train
+
+    s = get_settings()
+    name = args.experiment
+    extra = training_records(name)
+    val = [r for n in VAL_SETS for r in load_built(n)]
+    d = s.datasets_dir / "processed"
+    manifest = (BENCH_DIR / "manifest.json").read_bytes()
+    provenance = {"benchmark_manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                  "train_sets": EXPERIMENT_TRAIN[name], "val_sets": VAL_SETS,
+                  "epoch_selection": "best F1 on the combined validation sets"}
+    return train(d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
+                 s.models_dir / "experiments" / name, base_model=s.injection_base_model, epochs=args.epochs,
+                 max_length=args.max_length, seed=args.seed, max_train=args.max_train,
+                 extra_train_records=extra, val_records_override=val, experiment=name, provenance=provenance)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", choices=["injection", "anomaly", "all"], default="all")
@@ -51,8 +78,14 @@ def main() -> None:
                         help="injection: do not fetch the public deepset/prompt-injections dataset")
     parser.add_argument("--window", type=int, default=10, help="anomaly: behavioural window length")
     parser.add_argument("--n-estimators", type=int, default=200, help="anomaly: Isolation Forest trees")
+    parser.add_argument("--experiment", choices=["B_synthetic_plus_benchmarks", "C_synthetic_plus_promptbench"],
+                        default=None, help="train a benchmark experiment instead of the shipped models")
     args = parser.parse_args()
 
+    if args.experiment:
+        meta = train_experiment(args)
+        print(f"{args.experiment}: val {meta['val_metrics']}  synthetic test {meta['test_metrics']}")
+        return
     if args.model in ("anomaly", "all"):
         train_anomaly(args)
     if args.model in ("injection", "all"):

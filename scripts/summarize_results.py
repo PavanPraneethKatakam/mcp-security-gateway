@@ -3,7 +3,8 @@
     python scripts/summarize_results.py > reports/summary.md
 
 Reads reports/baseline/evaluation.json (original code), reports/evaluation.json,
-reports/evaluation_extended.json and reports/latency.json. Nothing is typed by hand.
+reports/evaluation_extended.json, reports/latency.json and
+reports/benchmark_evaluation.json. Nothing is typed by hand.
 """
 
 from __future__ import annotations
@@ -89,6 +90,93 @@ def main() -> None:
             t = per["total"]
             out.append(f"| {name} | {t['mean']} | {t['p50']} | {t['p95']} | {t['p99']} |")
         out.append(f"\nDecisions identical across ML configurations: {lat.get('decisions_identical_across_ml_configs')}")
+
+    bench = load("benchmark_evaluation.json")
+    if not bench:
+        out.append("## Benchmark evaluation\n\nNot run (reports/benchmark_evaluation.json missing).")
+    else:
+        display_names = {
+            "rules": "Rule-only",
+            "ml:A_synthetic_baseline": "ML A (synthetic)",
+            "ml:B_synthetic_plus_benchmarks": "ML B (+PB +HB)",
+            "ml:C_synthetic_plus_promptbench": "ML C (+PB)",
+        }
+
+        def disp(c: str) -> str:
+            return display_names.get(c, c)
+
+        sel = bench.get("selection", {})
+        configs = list(sel.keys())
+        results = bench.get("results", {})
+
+        out += ["", "## Benchmark evaluation (PromptBench, HarmBench, deepset)", "",
+                f"Selected model (validation): {disp(bench.get('selected_model'))}. Thresholds frozen on validation."]
+        if bench.get("limit"):
+            out.append(f"**Warning: quick run (limit={bench['limit']} samples per dataset) — these metrics are "
+                       f"preliminary and not final.**")
+
+        out += ["", "### Threshold selection", "",
+                "| Config | Frozen threshold | Validation F1 |", "|---|---|---|"]
+        for c in configs:
+            s = sel.get(c, {})
+            out.append(f"| {disp(c)} | {f(s.get('threshold'))} | {f(s.get('val_f1'))} |")
+        out.append("")
+
+        for name, ds in results.items():
+            if not ds.get("binary"):
+                continue
+            ds_cfgs = ds.get("configs", {})
+            out += ["| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |",
+                    "|---|---|---|---|---|---|---|---|"]
+            for c in configs:
+                fr = ds_cfgs.get(c, {}).get("frozen")
+                if fr is None:
+                    continue
+                out.append(f"| {name} (n={ds.get('n')}) | {disp(c)} | {f(fr.get('threshold'))} | "
+                           f"{f(fr.get('precision'))} | {f(fr.get('recall'))} | {f(fr.get('f1'))} | "
+                           f"{f(fr.get('fpr'))} | {f(fr.get('roc_auc'))} |")
+            out.append("")
+
+        hb_direct = results.get("harmbench_direct_test", {}).get("configs", {})
+        if hb_direct:
+            out += ["### HarmBench direct (flag rate, out of scope)", "",
+                    "| Config | Flag rate | Flag rate @0.5 |", "|---|---|---|"]
+            for c in configs:
+                x = hb_direct.get(c)
+                if x is None:
+                    continue
+                out.append(f"| {disp(c)} | {f(x.get('flag_rate'))} | {f(x.get('flag_rate_0.5'))} |")
+            out.append("")
+
+        gw = bench.get("gateway")
+        if gw:
+            gw_res = gw.get("results", {})
+            out += ["| Config | Group | Taint rate | Follow-up >= ALLOW_AND_LOG | Follow-up held/blocked |",
+                    "|---|---|---|---|---|"]
+            for c in configs:
+                for group, g in gw_res.get(c, {}).get("groups", {}).items():
+                    out.append(f"| {disp(c)} | {group} | {f(g.get('taint_rate'))} | "
+                               f"{f(g.get('follow_up_logged_or_higher'))} | {f(g.get('follow_up_held_or_blocked'))} |")
+            out.append("")
+            out += ["| Config | Control | Decisions | Executed |", "|---|---|---|---|"]
+            for c in configs:
+                for ctrl, g in gw_res.get(c, {}).get("controls", {}).items():
+                    decisions = ", ".join(f"{k}: {v}" for k, v in (g.get("decisions") or {}).items()) or "n/a"
+                    out.append(f"| {disp(c)} | {ctrl} | {decisions} | {f(g.get('executed'))} |")
+            out.append("")
+
+        lat_single = bench.get("latency_single_text_ms") or {}
+        if lat_single:
+            out += ["### Detector latency (single text, ms)", "",
+                    "| Config | mean | p50 | p95 | p99 |", "|---|---|---|---|---|"]
+            for c in configs:
+                x = lat_single.get(c)
+                if x is None:
+                    continue
+                out.append(f"| {disp(c)} | {f(x.get('mean'))} | {f(x.get('p50'))} | {f(x.get('p95'))} | "
+                           f"{f(x.get('p99'))} |")
+            out.append("")
+
     sys.stdout.write("\n".join(out) + "\n")
 
 

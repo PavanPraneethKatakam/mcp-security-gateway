@@ -2,6 +2,8 @@
 
     python scripts/setup.py                   # data + anomaly model (fast, ~1 min)
     python scripts/setup.py --with-injection  # also fine-tune DistilBERT (several minutes)
+    python scripts/setup.py --with-benchmarks # also download PromptBench + HarmBench (pinned) and build the
+                                              # decontaminated benchmark splits (datasets/benchmarks/)
 
 Not a packaging script — the project is run from the repository root.
 """
@@ -48,6 +50,8 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--with-injection", action="store_true", help="also fine-tune the DistilBERT classifier")
+    parser.add_argument("--with-benchmarks", action="store_true",
+                        help="also download PromptBench/HarmBench at pinned commits and build the benchmark splits")
     args = parser.parse_args()
 
     if not check_dependencies():
@@ -59,6 +63,9 @@ def main() -> None:
     print("sandbox: seeded")
     run("scripts/generate_data.py", "--samples", str(args.samples), "--seed", str(args.seed))
     run("scripts/train.py", "--model", "all" if args.with_injection else "anomaly", "--seed", str(args.seed))
+    if args.with_benchmarks:
+        run("training/benchmarks.py", "download")
+        run("training/benchmarks.py", "build")
     print("\nSetup complete. Next: uvicorn app.main:app  |  python scripts/demo.py  |  pytest -q")
 
 

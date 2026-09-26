@@ -338,8 +338,8 @@ That is the property I care about most: a decision you can argue with."
 
 | Mode | Mean latency (ms) | p50 | p95 | Decisions |
 |---|---|---|---|---|
-| Rule-only | 3.339 | 3.234 | 6.371 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
-| ML-enhanced | 5.992 | 3.734 | 20.518 | ALLOW: 1727, ALLOW_AND_LOG: 1663, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 424 |
+| Rule-only | 4.774 | 4.699 | 9.605 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
+| ML-enhanced | 7.934 | 5.435 | 24.404 | ALLOW: 1727, ALLOW_AND_LOG: 1663, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 424 |
 
 **Injection classifier:** synthetic held-out families (n=865) — rules F1 **0.408**, recall 0.256, ROC AUC 0.632, 0.072 ms/text; ML F1 **0.992**, precision 0.983, recall 1.000, FPR 0.020, ROC AUC 0.998, 20.079 ms/text. External benchmark `deepset_prompt_injections_test` (n=116) — rules recall 0.000, F1 0.000, ROC AUC 0.508; ML precision 1.000, recall **0.633**, F1 **0.775**, ROC AUC 0.975, 25.667 ms/text.
 
@@ -349,7 +349,7 @@ That is the property I care about most: a decision you can argue with."
 
 "Headline: on `all_attacks`, rule-only gives **F1 0.877** with **zero** false positives but misses **21.8%** of attacks; ML-enhanced gives **F1 0.989**, recall **0.984**, false-positive rate **0.030**. Almost all of that gain is prompt injection: rule-only recall **0.000**, F1 **0.000** — the rules simply don't recognise the phrasings. The ML detector takes it to **0.985**.
 
-The cost is honest and visible in the same table. Latency goes from **3.339 ms mean / 6.371 ms p95** to **5.992 ms mean / 20.518 ms p95** (the baseline ML gateway was 89.936 ms mean before the vectorised Isolation Forest and the inference cache; see `reports/latency.md` for the ablation without cache). False positives go from **0.000** to **0.030** on benign traces. And on `anomalous_behavior` the ML version is *slightly worse* on F1: **0.945 vs 0.953**, because the 0.030 FPR costs it more than the extra recall gains.
+The cost is honest and visible in the same table. Latency goes from **4.774 ms mean / 9.605 ms p95** to **7.934 ms mean / 24.404 ms p95** (the baseline ML gateway was 89.936 ms mean before the vectorised Isolation Forest and the inference cache; see `reports/latency.md` for the ablation without cache). False positives go from **0.000** to **0.030** on benign traces. And on `anomalous_behavior` the ML version is *slightly worse* on F1: **0.945 vs 0.953**, because the 0.030 FPR costs it more than the extra recall gains.
 
 Where it's weakest: the external `deepset` benchmark. Precision is **1.000** but recall is **0.633** — we catch about two-thirds of unseen real-world injections. On our own held-out template families it's 0.992, so the gap is generalisation, not the pipeline. Say that plainly, because anyone technical in the room will ask.
 
@@ -382,7 +382,7 @@ Nothing in the agent's own code — that's the design. The agent has no tool imp
 ML-enhanced: **FPR 0.030** on 4944 calls versus **0.000** rule-only, and `anomalous_behavior` F1 is actually **0.945 vs 0.953** worse, not better. That's the trade: recall on `all_attacks` goes **0.781 → 0.984**. If your environment is FP-sensitive, run `GATEWAY_DETECTION_MODE=rules` and accept the missed injections — the measurements are in `reports/evaluation.md`.
 
 **3. "How much latency does the ML path add?"**
-Mean **5.992 ms** vs **3.339 ms**; p95 **20.518 ms** vs **6.371 ms**. Most of it is the transformer: **13.491 ms/text** on the synthetic split, **13.378 ms/text** on deepset; repeated inputs hit an inference cache. Models are warmed at gateway construction, so no request pays for a cold load. Analyzer timeout is 5 s and on timeout the dimension scores **1.0 and fails closed**.
+Mean **7.934 ms** vs **4.774 ms**; p95 **24.404 ms** vs **9.605 ms**. Most of it is the transformer: **17.75 ms/text** on the synthetic split, **16.285 ms/text** on deepset; repeated inputs hit an inference cache. Models are warmed at gateway construction, so no request pays for a cold load. Analyzer timeout is 5 s and on timeout the dimension scores **1.0 and fails closed**.
 
 **4. "Does it generalise to real-world prompt injections?"**
 Partly, and this is our weakest number. On the external `deepset_prompt_injections_test` split: precision **1.000**, recall **0.633**, F1 **0.775**, ROC AUC 0.975 — we catch roughly two-thirds of unseen injections. On our own held-out template families it's precision 0.983 / recall 1.000 / F1 0.992, so the gap is generalisation of the classifier, not the gateway.
@@ -390,7 +390,7 @@ Partly, and this is our weakest number. On the external `deepset_prompt_injectio
 **5. "What happens if a model is missing or an analyzer crashes?"**
 It degrades, it doesn't fall over. `ml` mode **falls back to rules** if the injection model is absent or corrupt. A slow analyzer hits the 5-second timeout and scores **1.0 with `method: "error"`**; any other exception scores 1.0 the same way. Both fail closed — and because `peak_blend` is 0.4, one errored dimension also lifts the peak term.
 
-**Spare: "What's the one number to remember?"** On `all_attacks`: rule-only **F1 0.877 / FPR 0.000 / recall 0.781** versus ML-enhanced **F1 0.989 / FPR 0.030 / recall 0.984**, at **3.339 ms** vs **5.992 ms** mean latency.
+**Spare: "What's the one number to remember?"** On `all_attacks`: rule-only **F1 0.877 / FPR 0.000 / recall 0.781** versus ML-enhanced **F1 0.989 / FPR 0.030 / recall 0.984**, at **4.774 ms** vs **7.934 ms** mean latency.
 
 ---
 

@@ -1,6 +1,6 @@
 {
   "setup": {
-    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-i04tod38",
+    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-3u4th8ae",
     "policy": "config/policy.yaml",
     "decision_threshold_components": 0.5,
     "flag_definition": "HUMAN_APPROVAL_REQUIRED or BLOCK",
@@ -113,10 +113,10 @@
         }
       },
       "latency_ms": {
-        "mean": 3.339,
-        "p50": 3.234,
-        "p95": 6.371,
-        "p99": 7.518,
+        "mean": 4.774,
+        "p50": 4.699,
+        "p95": 9.605,
+        "p99": 10.98,
         "calls": 4944
       },
       "decisions": {
@@ -265,10 +265,10 @@
         }
       },
       "latency_ms": {
-        "mean": 5.992,
-        "p50": 3.734,
-        "p95": 20.518,
-        "p99": 26.729,
+        "mean": 7.934,
+        "p50": 5.435,
+        "p95": 24.404,
+        "p99": 32.307,
         "calls": 4944
       },
       "decisions": {
@@ -332,7 +332,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.075,
+          "latency_ms_per_text": 0.116,
           "method": "rules"
         },
         "ml": {
@@ -351,7 +351,7 @@
           "accuracy": 0.9908,
           "roc_auc": 0.9983,
           "pr_auc": 0.9985,
-          "latency_ms_per_text": 13.491,
+          "latency_ms_per_text": 17.75,
           "method": "ml"
         }
       },
@@ -372,7 +372,7 @@
           "accuracy": 0.4828,
           "roc_auc": 0.5083,
           "pr_auc": 0.5253,
-          "latency_ms_per_text": 0.045,
+          "latency_ms_per_text": 0.073,
           "method": "rules"
         },
         "ml": {
@@ -391,7 +391,7 @@
           "accuracy": 0.8017,
           "roc_auc": 0.9744,
           "pr_auc": 0.9817,
-          "latency_ms_per_text": 13.378,
+          "latency_ms_per_text": 16.285,
           "method": "ml"
         }
       }
@@ -459,7 +459,7 @@
       "accuracy": 0.7873,
       "roc_auc": 0.9371,
       "pr_auc": 0.9546,
-      "latency_ms_per_window": 0.0298,
+      "latency_ms_per_window": 0.0472,
       "detection_by_pattern": {
         "burst": 0.6667,
         "exfil_chain": 0.0,
@@ -485,7 +485,7 @@
       "accuracy": 0.9725,
       "roc_auc": 0.9914,
       "pr_auc": 0.993,
-      "latency_ms_per_window": 0.0614,
+      "latency_ms_per_window": 0.0955,
       "detection_by_pattern": {
         "burst": 1.0,
         "exfil_chain": 1.0,
