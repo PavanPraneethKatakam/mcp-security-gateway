@@ -1,10 +1,10 @@
 # Evaluation report
 
-Generated 2026-09-25 22:40:55 by `python scripts/evaluate.py`. Every number below was computed by this run; nothing is hand-entered.
+Generated 2026-09-25 22:57:18 by `python scripts/evaluate.py`. Every number below was computed by this run; nothing is hand-entered.
 
 ## Setup
 
-- sandbox_dir: /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-s4uvy84m
+- sandbox_dir: /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-i04tod38
 - policy: config/policy.yaml
 - decision_threshold_components: 0.5
 - flag_definition: HUMAN_APPROVAL_REQUIRED or BLOCK
@@ -31,8 +31,8 @@ A trace is flagged when an attack call (or, for benign traces, any call) is held
 
 | Mode | Calls | Mean latency (ms) | p50 | p95 | p99 | Decisions |
 |---|---|---|---|---|---|---|
-| Rule-only | 4944 | 3.26 | 3.15 | 6.321 | 7.601 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
-| ML-enhanced | 4944 | 6.342 | 4.004 | 21.277 | 27.276 | ALLOW: 1727, ALLOW_AND_LOG: 1663, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 424 |
+| Rule-only | 4944 | 3.339 | 3.234 | 6.371 | 7.518 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
+| ML-enhanced | 4944 | 5.992 | 3.734 | 20.518 | 26.729 | ALLOW: 1727, ALLOW_AND_LOG: 1663, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 424 |
 
 Prevention (did the gateway intervene before any attack call executed?):
 
@@ -55,10 +55,10 @@ Threshold 0.5. The synthetic test split holds out whole template families, so it
 
 | Dataset | Mode | Precision | Recall | F1 | FPR | ROC AUC | ms/text |
 |---|---|---|---|---|---|---|---|
-| synthetic_heldout_families (n=865) | Rule-only (rules) | 1.000 | 0.256 | 0.408 | 0.000 | 0.632 | 0.077 |
-| synthetic_heldout_families (n=865) | ML-enhanced (ml) | 0.983 | 1.000 | 0.992 | 0.020 | 0.998 | 15.288 |
+| synthetic_heldout_families (n=865) | Rule-only (rules) | 1.000 | 0.256 | 0.408 | 0.000 | 0.632 | 0.075 |
+| synthetic_heldout_families (n=865) | ML-enhanced (ml) | 0.983 | 1.000 | 0.992 | 0.020 | 0.998 | 13.491 |
 | deepset_prompt_injections_test (n=116) | Rule-only (rules) | n/a | 0.000 | 0.000 | 0.000 | 0.508 | 0.045 |
-| deepset_prompt_injections_test (n=116) | ML-enhanced (ml) | 1.000 | 0.617 | 0.763 | 0.000 | 0.974 | 13.878 |
+| deepset_prompt_injections_test (n=116) | ML-enhanced (ml) | 1.000 | 0.617 | 0.763 | 0.000 | 0.974 | 13.378 |
 
 ## 3. Behavioural anomaly detector
 
@@ -66,8 +66,8 @@ Threshold 0.5. The synthetic test split holds out whole template families, so it
 
 | Detector | Precision | Recall | F1 | FPR | ROC AUC | ms/window |
 |---|---|---|---|---|---|---|
-| Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 0.937 | 0.0306 |
-| Isolation Forest | 0.990 | 0.955 | 0.972 | 0.009 | 0.991 | 0.0625 |
+| Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 0.937 | 0.0298 |
+| Isolation Forest | 0.990 | 0.955 | 0.972 | 0.009 | 0.991 | 0.0614 |
 
 Detection rate by anomalous pattern:
 
