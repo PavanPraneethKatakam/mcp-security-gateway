@@ -40,3 +40,8 @@ datasets/processed/
 *.key
 secrets/
 credentials*.json
+
+# Built benchmark splits (reproduce with: python scripts/setup.py --with-benchmarks)
+datasets/benchmarks/
+# Benchmark experiment models (reproduce with: python scripts/train.py --experiment NAME)
+app/models/experiments/

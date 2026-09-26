@@ -1,0 +1,33 @@
+[eval] gateway rules: 4944 calls in 23.8s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11499.42it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+{"ts": "2026-09-26T18:16:27.640Z", "level": "WARNING", "logger": "huggingface_hub.utils._http", "message": "Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads."}
+[eval] gateway ml: 4944 calls in 43.3s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11999.55it/s]
+[eval] injection classifier in 19.5s
+[eval] anomaly detector in 5.3s
+[eval] wrote /Users/praneethkatakam/Projects/mcp-security-gateway/reports/evaluation.json, evaluation.csv, evaluation.md and 6 figures
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 20925.24it/s]
+[ext] generalisation in 41.9s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 18224.68it/s]
+[ext] adversarial in 199.3s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 14695.04it/s]
+Trained anomaly model with 8000 sequences and 71776 windows in 2.97s; saved to /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/anomaly-sweep-8yeig5z6/if_w5.joblib
+Trained anomaly model with 8000 sequences and 71776 windows in 3.12s; saved to /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/anomaly-sweep-8yeig5z6/if_w20.joblib
+[ext] anomaly in 30.0s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 20193.86it/s]
+[ext] long sessions in 103.7s
+[ext] wrote /Users/praneethkatakam/Projects/mcp-security-gateway/reports/evaluation_extended.json, evaluation_extended.md and 5 figures
+[bench] scored rules
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 12314.94it/s]
+[bench] scored ml:A_synthetic_baseline
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5992.85it/s]
+[bench] scored ml:B_synthetic_plus_benchmarks
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6633.83it/s]
+[bench] scored ml:C_synthetic_plus_promptbench
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 12139.47it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5601.38it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 12248.21it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 19689.79it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 20767.84it/s]
+[bench] wrote /Users/praneethkatakam/Projects/mcp-security-gateway/reports/benchmark_evaluation.{json,csv,md} and 7 figures; selected ml:B_synthetic_plus_benchmarks

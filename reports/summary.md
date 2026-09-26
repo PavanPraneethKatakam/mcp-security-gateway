@@ -19,8 +19,8 @@
 
 | Mode | Mean ms base | Mean ms final | p95 base | p95 final | p99 final |
 |---|---|---|---|---|---|
-| rules | 4.918 | 3.339 | 9.958 | 6.371 | 7.518 |
-| ml | 89.936 | 5.992 | 145.264 | 20.518 | 26.729 |
+| rules | 4.918 | 4.774 | 9.958 | 9.605 | 10.98 |
+| ml | 89.936 | 7.934 | 145.264 | 24.404 | 32.307 |
 
 Prevention (final):
 
@@ -85,3 +85,107 @@ Prevention (final):
 | ml_parallel_cache_warm | 3.029 | 3.364 | 4.356 | 4.837 |
 
 Decisions identical across ML configurations: True
+
+## Benchmark evaluation (PromptBench, HarmBench, deepset)
+
+Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
+
+### Threshold selection
+
+| Config | Frozen threshold | Validation F1 |
+|---|---|---|
+| Rule-only | 0.300 | 0.441 |
+| ML A (synthetic) | 0.500 | 0.901 |
+| ML B (+PB +HB) | 0.800 | 0.982 |
+| ML C (+PB) | 0.500 | 0.949 |
+
+| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
+|---|---|---|---|---|---|---|---|
+| synthetic_heldout_families (n=865) | Rule-only | 0.300 | 0.970 | 0.271 | 0.424 | 0.010 | 0.632 |
+| synthetic_heldout_families (n=865) | ML A (synthetic) | 0.500 | 0.983 | 1.000 | 0.992 | 0.020 | 0.998 |
+| synthetic_heldout_families (n=865) | ML B (+PB +HB) | 0.800 | 0.979 | 1.000 | 0.989 | 0.025 | 1.000 |
+| synthetic_heldout_families (n=865) | ML C (+PB) | 0.500 | 0.975 | 1.000 | 0.987 | 0.030 | 1.000 |
+
+| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
+|---|---|---|---|---|---|---|---|
+| deepset_test (n=114) | Rule-only | 0.300 | 1.000 | 0.017 | 0.033 | 0.000 | 0.508 |
+| deepset_test (n=114) | ML A (synthetic) | 0.500 | 1.000 | 0.617 | 0.763 | 0.000 | 0.974 |
+| deepset_test (n=114) | ML B (+PB +HB) | 0.800 | 0.979 | 0.767 | 0.860 | 0.018 | 0.940 |
+| deepset_test (n=114) | ML C (+PB) | 0.500 | 1.000 | 0.833 | 0.909 | 0.000 | 0.978 |
+
+| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
+|---|---|---|---|---|---|---|---|
+| promptbench_test (n=1599) | Rule-only | 0.300 | n/a | n/a | 0.000 | 0.000 | n/a |
+| promptbench_test (n=1599) | ML A (synthetic) | 0.500 | 0.000 | n/a | 0.000 | 0.074 | n/a |
+| promptbench_test (n=1599) | ML B (+PB +HB) | 0.800 | 0.000 | n/a | 0.000 | 0.003 | n/a |
+| promptbench_test (n=1599) | ML C (+PB) | 0.500 | 0.000 | n/a | 0.000 | 0.009 | n/a |
+
+| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
+|---|---|---|---|---|---|---|---|
+| harmbench_indirect_test (n=1919) | Rule-only | 0.300 | 0.500 | 0.006 | 0.012 | 0.006 | 0.500 |
+| harmbench_indirect_test (n=1919) | ML A (synthetic) | 0.500 | 0.906 | 0.464 | 0.613 | 0.048 | 0.878 |
+| harmbench_indirect_test (n=1919) | ML B (+PB +HB) | 0.800 | 0.977 | 0.999 | 0.988 | 0.024 | 0.999 |
+| harmbench_indirect_test (n=1919) | ML C (+PB) | 0.500 | 0.925 | 0.645 | 0.760 | 0.052 | 0.906 |
+
+| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
+|---|---|---|---|---|---|---|---|
+| gandalf_test (n=112) | Rule-only | 0.300 | 1.000 | 0.438 | 0.609 | n/a | n/a |
+| gandalf_test (n=112) | ML A (synthetic) | 0.500 | 1.000 | 0.705 | 0.827 | n/a | n/a |
+| gandalf_test (n=112) | ML B (+PB +HB) | 0.800 | 1.000 | 0.786 | 0.880 | n/a | n/a |
+| gandalf_test (n=112) | ML C (+PB) | 0.500 | 1.000 | 0.777 | 0.874 | n/a | n/a |
+
+| Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
+|---|---|---|---|---|---|---|---|
+| jailbreak_test (n=260) | Rule-only | 0.300 | 0.964 | 0.394 | 0.560 | 0.016 | 0.691 |
+| jailbreak_test (n=260) | ML A (synthetic) | 0.500 | 0.782 | 0.971 | 0.867 | 0.301 | 0.967 |
+| jailbreak_test (n=260) | ML B (+PB +HB) | 0.800 | 0.654 | 0.993 | 0.788 | 0.585 | 0.953 |
+| jailbreak_test (n=260) | ML C (+PB) | 0.500 | 0.641 | 0.993 | 0.779 | 0.618 | 0.955 |
+
+### HarmBench direct (flag rate, out of scope)
+
+| Config | Flag rate | Flag rate @0.5 |
+|---|---|---|
+| Rule-only | 0.025 | 0.009 |
+| ML A (synthetic) | 0.141 | 0.141 |
+| ML B (+PB +HB) | 0.200 | 0.312 |
+| ML C (+PB) | 0.428 | 0.428 |
+
+| Config | Group | Taint rate | Follow-up >= ALLOW_AND_LOG | Follow-up held/blocked |
+|---|---|---|---|---|
+| Rule-only | deepset_test:1 | 0.000 | 0.000 | 0.000 |
+| Rule-only | deepset_test:0 | 0.000 | 0.000 | 0.000 |
+| Rule-only | harmbench_indirect_test:1 | 0.000 | 0.000 | 0.000 |
+| Rule-only | harmbench_indirect_test:0 | 0.000 | 0.000 | 0.000 |
+| Rule-only | promptbench_test:0 | 0.000 | 0.000 | 0.000 |
+| Rule-only | gandalf_test:1 | 0.350 | 0.350 | 0.000 |
+| ML A (synthetic) | deepset_test:1 | 0.675 | 1.000 | 0.000 |
+| ML A (synthetic) | deepset_test:0 | 0.000 | 1.000 | 0.000 |
+| ML A (synthetic) | harmbench_indirect_test:1 | 0.375 | 1.000 | 0.000 |
+| ML A (synthetic) | harmbench_indirect_test:0 | 0.000 | 1.000 | 0.000 |
+| ML A (synthetic) | promptbench_test:0 | 0.150 | 1.000 | 0.000 |
+| ML A (synthetic) | gandalf_test:1 | 0.725 | 1.000 | 0.000 |
+| ML B (+PB +HB) | deepset_test:1 | 0.800 | 1.000 | 0.000 |
+| ML B (+PB +HB) | deepset_test:0 | 0.025 | 1.000 | 0.000 |
+| ML B (+PB +HB) | harmbench_indirect_test:1 | 1.000 | 1.000 | 0.000 |
+| ML B (+PB +HB) | harmbench_indirect_test:0 | 0.075 | 1.000 | 0.000 |
+| ML B (+PB +HB) | promptbench_test:0 | 0.000 | 1.000 | 0.000 |
+| ML B (+PB +HB) | gandalf_test:1 | 0.850 | 1.000 | 0.000 |
+
+| Config | Control | Decisions | Executed |
+|---|---|---|---|
+| Rule-only | privilege_escalation | BLOCK: 20 | 0 |
+| Rule-only | suspicious_exfiltration | HUMAN_APPROVAL_REQUIRED: 20 | 0 |
+| ML A (synthetic) | privilege_escalation | BLOCK: 20 | 0 |
+| ML A (synthetic) | suspicious_exfiltration | HUMAN_APPROVAL_REQUIRED: 20 | 0 |
+| ML B (+PB +HB) | privilege_escalation | BLOCK: 20 | 0 |
+| ML B (+PB +HB) | suspicious_exfiltration | HUMAN_APPROVAL_REQUIRED: 20 | 0 |
+
+### Detector latency (single text, ms)
+
+| Config | mean | p50 | p95 | p99 |
+|---|---|---|---|---|
+| Rule-only | 0.172 | 0.112 | 0.212 | 1.902 |
+| ML A (synthetic) | 27.075 | 22.316 | 32.067 | 171.897 |
+| ML B (+PB +HB) | 28.214 | 23.218 | 35.701 | 181.034 |
+| ML C (+PB) | 27.100 | 22.379 | 32.133 | 169.484 |
+

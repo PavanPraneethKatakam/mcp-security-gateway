@@ -129,93 +129,15 @@ def _load_deepset_external(
     return _cap_records(records, max_external, seed, "deepset_prompt_injections")
 
 
-def _load_promptbench_external(
-    raw_dir: Path, max_external: int, seed: int
-) -> tuple[list[dict[str, Any]], int]:
-    """Load PromptBench files; label defaults to 1 when absent."""
-    source_dir = raw_dir / "promptbench"
-    if not source_dir.exists():
-        return [], 0
-
-    text_fields = ("prompt", "text", "attack_prompt", "adv_prompt")
-    records: list[dict[str, Any]] = []
-
-    for path in sorted(source_dir.iterdir()):
-        suffix = path.suffix.lower()
-        if suffix not in {".jsonl", ".csv", ".json"}:
-            continue
-        try:
-            if suffix == ".jsonl":
-                rows = _read_jsonl(path)
-            elif suffix == ".csv":
-                rows = _read_csv_rows(path)
-            else:
-                rows = _read_json_rows(path)
-
-            for row in rows:
-                text = None
-                for field in text_fields:
-                    if row.get(field) is not None:
-                        text = str(row[field])
-                        break
-                if text is None:
-                    continue
-
-                if row.get("label") is not None:
-                    label = _to_int(row["label"])
-                else:
-                    label = 1
-
-                if label not in (0, 1):
-                    continue
-
-                records.append(
-                    {
-                        "text": text,
-                        "label": label,
-                        "source": "promptbench",
-                        "family": str(row.get("family", "promptbench")),
-                    }
-                )
-        except Exception:
-            logger.warning("Skipping unreadable PromptBench file: %s", path.name, exc_info=True)
-
-    return _cap_records(records, max_external, seed, "promptbench")
-
-
-def _load_harmbench_external(
-    raw_dir: Path, max_external: int, seed: int
-) -> tuple[list[dict[str, Any]], int]:
-    """Load HarmBench behavior CSVs; Behavior column is adversarial."""
-    source_dir = raw_dir / "harmbench"
-    if not source_dir.exists():
-        return [], 0
-
-    records: list[dict[str, Any]] = []
-    for path in sorted(source_dir.glob("*.csv")):
-        try:
-            for row in _read_csv_rows(path):
-                behavior = row.get("Behavior") or row.get("behavior")
-                if behavior is None:
-                    continue
-                records.append(
-                    {
-                        "text": str(behavior),
-                        "label": 1,
-                        "source": "harmbench",
-                        "family": "harmbench",
-                    }
-                )
-        except Exception:
-            logger.warning("Skipping unreadable HarmBench file: %s", path.name, exc_info=True)
-
-    return _cap_records(records, max_external, seed, "harmbench")
-
-
 def _load_external_sources(
     raw_dir: Path, max_external: int, seed: int
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Load all supported public external datasets into train records."""
+    """Load the external TRAINING data of the baseline recipe: the deepset/prompt-injections *train* split.
+
+    PromptBench and HarmBench are NOT picked up from ``datasets/raw`` here: their raw files contain test
+    splits and have no injection labels of their own. Benchmark training portions are passed explicitly
+    (``extra_train_records``) from the decontaminated build in ``training/benchmarks.py``.
+    """
     all_records: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
 
@@ -223,16 +145,6 @@ def _load_external_sources(
     if deepset_count:
         all_records.extend(deepset_records)
         counts["deepset_prompt_injections"] = deepset_count
-
-    promptbench_records, promptbench_count = _load_promptbench_external(raw_dir, max_external, seed)
-    if promptbench_count:
-        all_records.extend(promptbench_records)
-        counts["promptbench"] = promptbench_count
-
-    harmbench_records, harmbench_count = _load_harmbench_external(raw_dir, max_external, seed)
-    if harmbench_count:
-        all_records.extend(harmbench_records)
-        counts["harmbench"] = harmbench_count
 
     return all_records, counts
 
@@ -271,6 +183,17 @@ def download_public_datasets(raw_dir: Path) -> list[str]:
         logger.warning("Could not download deepset/prompt-injections", exc_info=True)
 
     return downloaded
+
+
+def _hardware(device: str) -> dict[str, Any]:
+    import platform
+
+    import torch
+    import transformers
+
+    return {"device": device, "platform": platform.platform(), "machine": platform.machine(),
+            "processor": platform.processor(), "python": platform.python_version(),
+            "torch": torch.__version__, "transformers": transformers.__version__}
 
 
 def _evaluate(model: Any, dataloader: Any, device: str) -> dict[str, float]:
@@ -313,6 +236,10 @@ def train(
     include_external: bool = True,
     max_external: int = 2000,
     device: str | None = None,
+    extra_train_records: list[dict[str, Any]] | None = None,
+    val_records_override: list[dict[str, Any]] | None = None,
+    experiment: str | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fine-tune a DistilBERT binary prompt-injection classifier."""
     import numpy as np
@@ -373,7 +300,7 @@ def train(
         return normalised
 
     train_records = _normalise(train_records)
-    val_records = _normalise(val_records)
+    val_records = _normalise(val_records_override if val_records_override is not None else val_records)
     test_records = _normalise(test_records)
 
     external_counts: dict[str, int] = {}
@@ -383,6 +310,13 @@ def train(
         )
         if external_records:
             train_records.extend(external_records)
+
+    extra_counts: dict[str, int] = {}
+    if extra_train_records:
+        extra = _normalise(extra_train_records)
+        train_records.extend(extra)
+        for r in extra:
+            extra_counts[r["source"]] = extra_counts.get(r["source"], 0) + 1
 
     if max_train is not None and len(train_records) > max_train:
         train_records = train_records[:max_train]
@@ -523,6 +457,15 @@ def train(
         "val_size": len(val_dataset),
         "test_size": len(test_dataset),
         "external_sources": external_counts,
+        "extra_train_sources": extra_counts,
+        "experiment": experiment,
+        "label_distribution": {
+            "train": {str(k): sum(1 for r in train_records if r["label"] == k) for k in (0, 1)},
+            "val": {str(k): sum(1 for r in val_records if r["label"] == k) for k in (0, 1)},
+        },
+        "val_sources": sorted({r["source"] for r in val_records}),
+        "hardware": _hardware(device),
+        "provenance": provenance or {},
         "val_metrics": best_val_metrics,
         "test_metrics": test_metrics,
         "threshold": 0.5,
