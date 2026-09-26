@@ -48,9 +48,13 @@ async def run_local(names: list[str], agents: bool, reset: bool) -> list[dict[st
 
 
 async def run_remote(api: str, names: list[str], reset: bool) -> list[dict[str, Any]]:
+    import os
+
     import httpx
 
-    async with httpx.AsyncClient(base_url=api.rstrip("/"), timeout=120) as http:
+    token = os.environ.get("GATEWAY_API_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with httpx.AsyncClient(base_url=api.rstrip("/"), timeout=120, headers=headers) as http:
         if reset:
             (await http.post("/admin/reset")).raise_for_status()
         out = []

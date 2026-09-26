@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     # Development only: requests from a loopback client that carry NO Authorization header are
     # treated as principal "local-dev" with this role. Ignored (disabled) in production.
     dev_local_role: Literal["none", "viewer", "operator", "admin"] = "admin"
+    # Development only: extra client networks treated like loopback for the development principal
+    # (e.g. "172.16.0.0/12" so the browser console works through Docker's port mapping). Ignored in
+    # production.
+    dev_trusted_cidrs: str = ""
     # Whether X-Forwarded-For is trusted for client identity (only behind a trusted proxy).
     trust_forwarded_for: bool = False
 

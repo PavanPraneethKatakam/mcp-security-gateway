@@ -129,13 +129,13 @@ Two additional entry points exist for the same pipeline:
    `decision=BLOCK`, `overrides=["malformed_request"]`, `parameters={"_redacted": "rejected request"}`
    is stored, `metrics.record_error("validation")` is emitted, an audit warning is logged, the
    span status is set to `ERROR`, and no analyzer ever runs.
-7. **Serialisation.** `handle` acquires `async with self._lock` — per gateway instance, so that
-   session history stays consistent — and every subsequent step (analysis through execution)
-   runs under that lock.
-8. **Duplicate check** (`_check_duplicate`, see §3.2).
+7. **Duplicate claim** (atomic, in the `StateStore`; see §3.2).
+8. **Serialisation.** `handle` acquires a **per-session** `asyncio.Lock` (calls in one session are
+   ordered; different sessions run concurrently). Session updates at the end of the call are atomic
+   read-modify-writes in the `StateStore` (shared SQLite backend across processes in production).
 9. **Session lookup.** `_session_key(req)` = `req.context.session_id` if set, otherwise
-   `f"agent:{req.agent_id or 'anonymous'}"`. The `SessionState` (history + `injection_taint`)
-   is fetched or created.
+   `f"agent:{req.agent_id or 'anonymous'}"`. A snapshot of the `SessionState` (history +
+   `injection_taint`) is read from the state store.
 10. **Analysis** (`_analyze`). An `AnalysisContext` is built from the request, policy,
     `tool_spec = policy.tools.get(req.tool)` (None ⇒ unknown tool), and
     `manifest = policy.agents.get(req.agent_id or "")` (None ⇒ unknown agent). Each analyzer in
@@ -184,10 +184,13 @@ Two additional entry points exist for the same pipeline:
 
 ### 3.2 Duplicate request handling
 
-`_check_duplicate` keys on `request_id` over a rolling window:
+`StateStore.claim_request` atomically claims `request_id` over a rolling window (shared across
+replicas with the SQLite backend):
 
-* Entries older than `policy.limits["duplicate_window_seconds"]` (300) are purged on each check.
-* If the incoming `request_id` is already in `_recent`, the **previously computed response** is
+* Entries older than `policy.limits["duplicate_window_seconds"]` (300) are purged on each claim.
+* A duplicate that arrives while the original is still in flight gets `BLOCK` ("duplicate
+  request_id in flight; not executed").
+* If the incoming `request_id` was already answered, the **previously computed response** is
   returned via `model_copy(update={"tool_result": None, "error": "duplicate request_id; original
   decision returned, tool not re-executed"})`, and the span attribute `gateway.duplicate=true` is
   set.
@@ -197,8 +200,9 @@ Two additional entry points exist for the same pipeline:
   because `handle` assigns a fresh UUID before the check.
 * Validation failures return before the cache is consulted or written, so they are neither cached
   nor deduplicated.
-* `reset_sessions()` clears `self.sessions` **and** `self._recent`; `POST /admin/reset` calls it
-  along with `store.clear()`, `approvals.clear()`, `metrics.reset()` and `reset_sandbox()`.
+* `reset_sessions()` clears the state store (sessions, approvals, duplicate claims — **not**
+  rate-limit buckets); `POST /admin/reset` (admin only, rate-limited) calls it along with
+  `store.clear()`, `metrics.reset()` and `reset_sandbox()`.
 
 ### 3.3 Analyzer timeout and fail-closed behaviour
 
@@ -519,48 +523,39 @@ Thresholds come from `config/policy.yaml` (`log: 0.30`, `approval: 0.70`, `block
 
 ## 7. Approval workflow
 
-`HUMAN_APPROVAL_REQUIRED` items are handed to `ApprovalManager` (`app/gateway/approval.py`).
+Full description and threat analysis: **`docs/approval-security.md`**. Summary:
 
-**Creation.** `create(event_id=…, request=…, redacted_params=…, risk_score=…, reasons=…)` builds an
-`ApprovalRequest` with a `uuid4().hex` `approval_id`, `status=PENDING`,
-`created_at=now`, `expires_at=now + ttl`. The TTL is `policy.approvals["ttl_seconds"]` = **900 s**,
-which is also what the gateway response reason advertises
-(`Held for human approval (id …, expires in 900s)`).
+* **Creation.** `ApprovalManager.create(...)` (`app/gateway/approval.py`) builds an immutable
+  `ApprovalRecord` (`app/mcp/schemas.py`): ids, agent/session/tool, redacted parameters, reasons,
+  analyzer scores, `policy_version` + `policy_hash`, `created_at`, `expires_at = now + 900 s`, and
+  `request_hash` = HMAC-SHA256 over the canonical original request. The raw request is stored
+  **encrypted** (Fernet) in the `StateStore`, never logged, and deleted on resolution or expiry.
+  An `approval_requested` audit record is written.
+* **Expiry.** Lazy, on every read; the `PENDING → EXPIRED` transition is a compare-and-set and is
+  audited (`approval_expired`).
+* **Resolution.** Only `SecurityGateway.resolve_approval` can execute a held call. Denial is a CAS
+  `PENDING → DENIED`. Approval first **revalidates**: decrypt, recompute and compare the HMAC,
+  optional reviewer-supplied `request_hash`, identity binding (agent/tool/session/request id),
+  tool still registered and in the manifest, policy hash unchanged (or `on_policy_change: revalidate`),
+  and a **full re-analysis** under the current policy and session state (a fresh BLOCK refuses). Only
+  then does a CAS `PENDING → APPROVED` pick exactly one winner, which executes once through the MCP
+  executor; the output is scanned and may taint the session.
+* **Attribution.** `decided_by` is the authenticated principal (the `reviewer` field in the request
+  body is only a label kept in the note). The decision event is never rewritten; outcomes are appended
+  as `event_annotations`.
 
-**Data handling.** The record exposes only **redacted** parameters; the raw `ToolCallRequest` is
-kept in an in-process `_raw` dict and is "never persisted or logged" (module docstring). The event
-stores `approval_id` and the original decision (`HUMAN_APPROVAL_REQUIRED`).
-
-**Expiry.** Expiry is lazy: `_expire(now)` runs on every `list`, `get` and `resolve`, marking any
-still-`PENDING` item whose `expires_at` has passed as `EXPIRED`, stamping `decided_at`, and dropping
-the raw request. Nothing is executed after expiry.
-
-**Resolution.** `ApprovalManager.resolve(approval_id, approve, reviewer, note)`:
-
-| Condition | Outcome |
+| Condition | HTTP |
 |---|---|
-| Unknown id | `ApprovalError(status_code=404)` |
-| `EXPIRED` | `ApprovalError(status_code=410)` with the expiry timestamp |
-| Already `APPROVED` / `DENIED` | `ApprovalError(status_code=409)` |
-| `PENDING` | status set to `APPROVED`/`DENIED`, `decided_at`, `decided_by`, `note`; raw request popped |
-
-`SecurityGateway.resolve_approval` wraps this: on approval it re-executes the raw request through
-`_execute` (an MCP call, span `mcp.call_tool`), stores `tool_result`/`tool_error` on the approval
-record, updates the stored event's `executed`/`tool_error`, appends
-`Human reviewer approved|denied the call (reviewer)` to `event.explanation.reasons`, and calls
-`store.update_body(event)`. A warning log `approval resolved` records `approval_id`, `status`,
-`reviewer`. Control flow to note: re-execution does **not** re-run analyzers, does not append a
-session history entry and does not refresh the duplicate cache.
-
-**HTTP surface** (`app/main.py`):
+| unknown id | 404 |
+| expired | 410 (audited as a replay attempt) |
+| already resolved, lost a concurrent race | 409 (`approval_replay_attempt`) |
+| revalidation failed | 409, record → `DENIED` with `resolution = revalidation_failed: …` |
 
 ```
-GET  /approvals?status=PENDING|APPROVED|DENIED|EXPIRED
-POST /approvals/{approval_id}/approve   {"reviewer": …, "note": …}
-POST /approvals/{approval_id}/deny      {"reviewer": …, "note": …}
+GET  /approvals?status=PENDING|APPROVED|DENIED|EXPIRED            (viewer)
+POST /approvals/{approval_id}/approve   {"note": …, "request_hash": …}   (operator, rate-limited)
+POST /approvals/{approval_id}/deny      {"note": …}                       (operator, rate-limited)
 ```
-
-`/metrics` reports `pending_approvals` as the length of `approvals.list(ApprovalStatus.PENDING)`.
 
 ---
 
@@ -692,8 +687,10 @@ Analyzer failures additionally produce `log.exception("analyzer %s failed", name
 * `req.parameters` are passed through `get_detector().redact_value(...)` before being attached to
   the `SecurityEvent` and before being logged.
 * Validation rejections store `parameters={"_redacted": "rejected request"}`.
-* `ApprovalRequest.parameters` holds only redacted values; the raw request lives in the approval
-  manager's in-memory `_raw` map and is dropped on approve/deny/expire.
+* `ApprovalRecord.parameters` holds only redacted values; the raw request is stored encrypted in the
+  state store and deleted on approve/deny/expire.
+* DLP also decodes base64/base64url tokens and percent-encoding, so encoded PII is detected and
+  redacted (`[REDACTED:base64]`).
 
 ### 10.4 Metrics (`app/telemetry/metrics.py`)
 
@@ -807,29 +804,51 @@ build_gateway(settings=None, policy=None, events_db=None, detection_mode=None)
    `GATEWAY_OTEL_CONSOLE` for local inspection, `GATEWAY_LOG_LEVEL`/`GATEWAY_LOG_JSON` for log
    pipeline integration; `GET /metrics` can be scraped or bridged into a monitoring system.
 7. **Audit storage.** `build_gateway(events_db=…)` relocates the event database; the store
-   interface (`add`, `get`, `list`, `count`, `update_body`, `clear`) is the seam for a different
-   durable backend.
-8. **Control-plane hardening.** The attached FastAPI application adds no authentication,
-   authorisation, TLS or rate-limiting middleware, and `ApprovalManager` keeps raw held requests in
-   process memory only. Production deployment therefore needs an authn/authz layer in front of the
-   API (especially for `/approvals/*` and `/admin/reset`), and a single-replica or sticky routing
-   strategy for the approval queue, or a shared replacement for `ApprovalManager`.
+   interface (`add`, `annotate`, `audit`, `get`, `list`, `count`, `verify_integrity`, `clear`) is the
+   seam for a different durable backend. Tables are append-only (triggers) and hash-chained.
+8. **Control plane.** Implemented in the 2026-09 hardening pass (see §13 and
+   `docs/security-model.md`): API-key authentication, roles, per-principal rate limits, body limits,
+   strict policy validation, shared `StateStore`. Still external: TLS termination, SSO for the web
+   console in production, and a network state backend (Redis) for multi-host deployments.
 
 ---
 
+## 13. Hardening additions (2026-09)
+
+| Component | File | Role |
+|---|---|---|
+| `PolicySchema`, `PolicyError`, `policy_hash` / `policy_version` | `app/config.py` | strict fail-closed validation of the policy; version recorded on events/approvals |
+| `StateStore` (`InMemoryStateStore`, `SQLiteStateStore`) | `app/gateway/state.py` | sessions, approvals (+ encrypted raw requests), duplicate claims, rate-limit buckets; atomic operations |
+| `ApprovalManager`, `ApprovalRecord` | `app/gateway/approval.py`, `app/mcp/schemas.py` | HMAC-bound immutable records, CAS lifecycle |
+| `SecurityGateway.resolve_approval` / `_revalidate` | `app/gateway/gateway.py` | the only execution path for held calls |
+| `Authenticator`, roles, `require(...)` | `app/api/auth.py`, `app/main.py` | API keys (SHA-256 digests), role checks, agent binding, dev/prod modes |
+| rate limiting, `BodySizeLimitMiddleware`, security headers | `app/main.py` | abuse limits |
+| append-only hash-chained `EventStore` | `app/gateway/store.py` | events, annotations, audit log, `verify_integrity` |
+| `ANALYZER_STAGES` | `app/gateway/gateway.py` | independent analyzers run concurrently (identical results) |
+| segmenting / cache / `score_tool_output` | `app/security/prompt_injection.py` | training-length inference, model-sized segments, LRU cache, text-only tool-output scan |
+| `url_anomalies` | `app/security/external_risk.py` | strict destination parsing (scheme, userinfo, IP, IDN, encoding) |
+| `decoded_views`, `detect_including_encoded` | `app/security/pii_detector.py` | encoded-PII detection and redaction |
+| `FastIsolationForest` | `app/security/anomaly_detector.py` | exact vectorised Isolation Forest scoring |
+
 ## Appendix A — HTTP surface (`app/main.py`)
+
+Every route requires a role except `/healthz`, `/ui/` and `/` (see `docs/security-model.md` §3).
+
 
 | Method & path | Purpose |
 |---|---|
-| `GET /health` | status, `detection_mode`, tool count, sorted agent ids, detector `info()` |
+| `GET /healthz` | public liveness probe (no details) |
+| `GET /health` | status, `detection_mode`, tool count, sorted agent ids, detector `info()`, `policy_version`, environment, auth mode, state backend, calling principal |
 | `POST /tool-call` | full pipeline; returns `GatewayResponse` |
 | `POST /evaluate` | dry run: scores against a copy of the session, no execution/storage/learning |
 | `GET /events` | paginated events (`limit` 1–1000, optional `decision`, `agent_id`), without `dimension_details` |
 | `GET /events/{event_id}` | one full event |
 | `GET /risk/explain/{event_id}` | formula, weights, thresholds, contributions, top dimensions, per-dimension detail |
-| `GET /metrics` | metrics snapshot + `events_stored`, `pending_approvals`, `spans_recorded` |
+| `GET /metrics` | metrics snapshot (incl. `security` counters, override frequency, model-inference latency) + `events_stored`, `pending_approvals`, `spans_recorded`, `audit_counts`, `policy_version` |
+| `GET /audit/log`, `GET /audit/verify` | append-only security log; hash-chain verification |
+| `GET /evaluation/summary` | detection/FPR by category from the last `scripts/evaluate.py` run |
 | `GET /approvals` | approval queue, optional `status` filter |
-| `POST /approvals/{id}/approve` \| `/deny` | resolve a held call (`reviewer`, `note`) |
+| `POST /approvals/{id}/approve` \| `/deny` | resolve a held call (revalidated; `note`, optional `request_hash`) |
 | `POST /train/anomaly` \| `/train/injection` | start a training job (202); `GET /train/{job_id}` for status |
 | `GET /scenarios`, `POST /scenarios/{name}` | demo scenario catalogue and runner |
 | `POST /admin/reset` | clear events, approvals, sessions, metrics; re-seed the sandbox |

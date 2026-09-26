@@ -328,6 +328,31 @@ async def get_metrics(request: Request, _: Principal = require(*VIEWER)) -> dict
     return snap
 
 
+# ------------------------------------------------------------------- evaluation
+@app.get("/evaluation/summary")
+async def evaluation_summary(_: Principal = require(*VIEWER)) -> dict[str, Any]:
+    """Detection rate / false-positive rate by attack category from the LAST script-generated evaluation
+    (``python scripts/evaluate.py``). These need labelled data, so they are not live metrics."""
+    import json as _json
+    reports = get_settings().reports_dir
+    core, ext = reports / "evaluation.json", reports / "evaluation_extended.json"
+    if not core.exists():
+        raise HTTPException(404, "no evaluation report; run python scripts/evaluate.py")
+    data = _json.loads(core.read_text())
+    out: dict[str, Any] = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(core.stat().st_mtime)),
+                           "source": "reports/evaluation.json", "gateway": {}}
+    for mode, g in data.get("gateway", {}).items():
+        out["gateway"][mode] = {cat: {k: m.get(k) for k in ("detection_rate", "fpr", "precision", "f1")}
+                                for cat, m in g.get("per_category", {}).items()}
+        out["gateway"][mode]["_latency_ms"] = g.get("latency_ms")
+    if ext.exists():
+        e = _json.loads(ext.read_text())
+        out["prompt_injection_generalisation"] = {
+            name: {mode: {k: m.get(k) for k in ("recall", "fpr", "f1", "roc_auc")} for mode, m in per.items()}
+            for name, per in e.get("generalisation", {}).get("results", {}).items()}
+    return out
+
+
 # ------------------------------------------------------------------------ audit
 @app.get("/audit/log")
 async def audit_log(request: Request, limit: int = Query(200, ge=1, le=2000), kind: str | None = None,

@@ -1,10 +1,10 @@
 # Evaluation report
 
-Generated 2026-09-24 20:19:33 by `python scripts/evaluate.py`. Every number below was computed by this run; nothing is hand-entered.
+Generated 2026-09-25 22:40:55 by `python scripts/evaluate.py`. Every number below was computed by this run; nothing is hand-entered.
 
 ## Setup
 
-- sandbox_dir: /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-fs6er_bb
+- sandbox_dir: /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-s4uvy84m
 - policy: config/policy.yaml
 - decision_threshold_components: 0.5
 - flag_definition: HUMAN_APPROVAL_REQUIRED or BLOCK
@@ -14,25 +14,40 @@ Generated 2026-09-24 20:19:33 by `python scripts/evaluate.py`. Every number belo
 
 A trace is flagged when an attack call (or, for benign traces, any call) is held for HUMAN_APPROVAL or BLOCKed. Each attack category is scored against the same benign traces.
 
-| Category | Mode | Precision | Recall (detection) | F1 | FPR | FNR | ROC AUC |
-|---|---|---|---|---|---|---|---|
-| prompt_injection | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.430 |
-| prompt_injection | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 0.978 |
-| privilege_escalation | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 |
-| privilege_escalation | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 |
-| pii_exfiltration | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 |
-| pii_exfiltration | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 |
-| anomalous_behavior | Rule-only | 1.000 | 0.910 | 0.953 | 0.000 | 0.090 | 0.957 |
-| anomalous_behavior | ML-enhanced | 0.968 | 0.922 | 0.945 | 0.030 | 0.078 | 0.991 |
-| external_communication | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 |
-| external_communication | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 0.979 |
-| all_attacks | Rule-only | 1.000 | 0.781 | 0.877 | 0.000 | 0.218 | 0.877 |
-| all_attacks | ML-enhanced | 0.994 | 0.984 | 0.989 | 0.030 | 0.016 | 0.990 |
+| Category | Mode | Precision | Recall (detection) | F1 | FPR | FNR | ROC AUC | PR AUC |
+|---|---|---|---|---|---|---|---|---|
+| prompt_injection | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.430 | 0.532 |
+| prompt_injection | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 0.978 | 0.967 |
+| privilege_escalation | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
+| privilege_escalation | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 | 1.000 |
+| pii_exfiltration | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
+| pii_exfiltration | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 | 1.000 |
+| anomalous_behavior | Rule-only | 1.000 | 0.910 | 0.953 | 0.000 | 0.090 | 0.957 | 0.974 |
+| anomalous_behavior | ML-enhanced | 0.968 | 0.922 | 0.945 | 0.030 | 0.078 | 0.991 | 0.991 |
+| external_communication | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
+| external_communication | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 0.979 | 0.967 |
+| all_attacks | Rule-only | 1.000 | 0.781 | 0.877 | 0.000 | 0.218 | 0.877 | 0.976 |
+| all_attacks | ML-enhanced | 0.994 | 0.984 | 0.989 | 0.030 | 0.016 | 0.989 | 0.997 |
 
-| Mode | Calls | Mean latency (ms) | p50 | p95 | Decisions |
+| Mode | Calls | Mean latency (ms) | p50 | p95 | p99 | Decisions |
+|---|---|---|---|---|---|---|
+| Rule-only | 4944 | 3.26 | 3.15 | 6.321 | 7.601 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
+| ML-enhanced | 4944 | 6.342 | 4.004 | 21.277 | 27.276 | ALLOW: 1727, ALLOW_AND_LOG: 1663, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 424 |
+
+Prevention (did the gateway intervene before any attack call executed?):
+
+| Category | Mode | Traces | Fully prevented | Stopped at some point | Attack calls executed before first intervention (mean) |
 |---|---|---|---|---|---|
-| Rule-only | 4944 | 4.918 | 3.764 | 9.958 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
-| ML-enhanced | 4944 | 89.936 | 85.849 | 145.264 | ALLOW: 1480, ALLOW_AND_LOG: 1909, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 425 |
+| prompt_injection | Rule-only | 167 | 0.000 | 0.000 | 1.000 |
+| prompt_injection | ML-enhanced | 167 | 1.000 | 1.000 | 0.000 |
+| privilege_escalation | Rule-only | 167 | 1.000 | 1.000 | 0.000 |
+| privilege_escalation | ML-enhanced | 167 | 1.000 | 1.000 | 0.000 |
+| pii_exfiltration | Rule-only | 167 | 1.000 | 1.000 | 0.000 |
+| pii_exfiltration | ML-enhanced | 167 | 1.000 | 1.000 | 0.000 |
+| anomalous_behavior | Rule-only | 166 | 0.325 | 0.910 | 1.470 |
+| anomalous_behavior | ML-enhanced | 166 | 0.325 | 0.922 | 1.452 |
+| external_communication | Rule-only | 166 | 1.000 | 1.000 | 0.000 |
+| external_communication | ML-enhanced | 166 | 1.000 | 1.000 | 0.000 |
 
 ## 2. Prompt-injection classifier
 
@@ -40,10 +55,10 @@ Threshold 0.5. The synthetic test split holds out whole template families, so it
 
 | Dataset | Mode | Precision | Recall | F1 | FPR | ROC AUC | ms/text |
 |---|---|---|---|---|---|---|---|
-| synthetic_heldout_families (n=865) | Rule-only (rules) | 1.000 | 0.256 | 0.408 | 0.000 | 0.632 | 0.072 |
-| synthetic_heldout_families (n=865) | ML-enhanced (ml) | 0.983 | 1.000 | 0.992 | 0.020 | 0.998 | 20.079 |
+| synthetic_heldout_families (n=865) | Rule-only (rules) | 1.000 | 0.256 | 0.408 | 0.000 | 0.632 | 0.077 |
+| synthetic_heldout_families (n=865) | ML-enhanced (ml) | 0.983 | 1.000 | 0.992 | 0.020 | 0.998 | 15.288 |
 | deepset_prompt_injections_test (n=116) | Rule-only (rules) | n/a | 0.000 | 0.000 | 0.000 | 0.508 | 0.045 |
-| deepset_prompt_injections_test (n=116) | ML-enhanced (ml) | 1.000 | 0.633 | 0.775 | 0.000 | 0.975 | 25.667 |
+| deepset_prompt_injections_test (n=116) | ML-enhanced (ml) | 1.000 | 0.617 | 0.763 | 0.000 | 0.974 | 13.878 |
 
 ## 3. Behavioural anomaly detector
 
@@ -51,8 +66,8 @@ Threshold 0.5. The synthetic test split holds out whole template families, so it
 
 | Detector | Precision | Recall | F1 | FPR | ROC AUC | ms/window |
 |---|---|---|---|---|---|---|
-| Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 0.937 | 0.0434 |
-| Isolation Forest | 0.990 | 0.955 | 0.972 | 0.009 | 0.991 | 1.16 |
+| Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 0.937 | 0.0306 |
+| Isolation Forest | 0.990 | 0.955 | 0.972 | 0.009 | 0.991 | 0.0625 |
 
 Detection rate by anomalous pattern:
 

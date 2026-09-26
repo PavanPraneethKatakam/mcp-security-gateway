@@ -86,6 +86,10 @@ class PIIDetector:
         self._b64_token_re = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_-]{16,}={0,2}(?![A-Za-z0-9+/_=-])")
         self._ssn_bare_re = re.compile(r"(?<!\d)(\d{9})(?!\d)")
         self._cc_re = re.compile(r"(?<!\d)(?:\d[ -]*){12,18}\d(?!\d)")
+        # Card-like numbers right after a card keyword are treated as cards even when the Luhn check
+        # fails (a mistyped real number is still sensitive; logs must err on the side of redaction).
+        self._cc_context_re = re.compile(
+            r"(?i)\b(?:card|cc|credit|debit|visa|mastercard|amex|pan)\b[\s#:=no.]{0,12}((?:\d[ -]?){12,18}\d)(?!\d)")
         self._email_re = re.compile(
             r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
         )
@@ -233,6 +237,11 @@ class PIIDetector:
             if 13 <= len(digits) <= 19 and self._luhn_ok(digits):
                 redacted = "****-****-****-" + digits[-4:]
                 matches.append(PIIMatch("CREDIT_CARD", redacted, m.start(), m.end(), "regex"))
+        for m in self._cc_context_re.finditer(text):
+            digits = re.sub(r"[\s-]", "", m.group(1))
+            if 13 <= len(digits) <= 19 and not self._luhn_ok(digits):
+                matches.append(PIIMatch("CREDIT_CARD", "****-****-****-" + digits[-4:], m.start(1), m.end(1),
+                                        "regex:context"))
 
         # Emails
         for m in self._email_re.finditer(text):

@@ -19,7 +19,8 @@ from app.mcp.schemas import GatewayResponse, ToolCallContext, ToolCallRequest
 
 class GatewayToolClient:
     def __init__(self, agent_id: str, gateway: SecurityGateway | None = None, api_url: str | None = None,
-                 session_id: str | None = None, clock: "callable | None" = None) -> None:  # type: ignore[valid-type]
+                 session_id: str | None = None, clock: "callable | None" = None,  # type: ignore[valid-type]
+                 api_token: str | None = None) -> None:
         if gateway is None and api_url is None:
             raise ValueError("either an in-process gateway or an api_url is required")
         self.agent_id = agent_id
@@ -28,6 +29,10 @@ class GatewayToolClient:
         self.session_id = session_id or f"{agent_id}-{uuid.uuid4().hex[:8]}"
         self.clock = clock or time.time
         self.last_output: str | None = None
+        if api_token is None and api_url is not None:
+            from app.config import get_settings
+            api_token = get_settings().api_token
+        self._headers = {"Authorization": f"Bearer {api_token}"} if api_token else {}
 
     def build_request(self, tool: str, parameters: dict[str, Any], *, prior_tool_output: str | None = None,
                       tool_description: str | None = None, user_task: str | None = None) -> ToolCallRequest:
@@ -43,7 +48,7 @@ class GatewayToolClient:
         if self.gateway is not None:
             resp = await self.gateway.handle(req)
         else:
-            async with httpx.AsyncClient(timeout=60) as http:
+            async with httpx.AsyncClient(timeout=60, headers=self._headers) as http:
                 r = await http.post(f"{self.api_url}/tool-call", json=req.model_dump(mode="json"))
                 r.raise_for_status()
                 resp = GatewayResponse.model_validate(r.json())

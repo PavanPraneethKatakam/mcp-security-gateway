@@ -369,6 +369,85 @@ def evaluate_anomaly_extended(settings: Any, limit: int | None) -> dict[str, Any
     return out
 
 
+# =============================================================================== E. long sessions
+def _seq_windows_scores(model: Any, rec: dict[str, Any], policy: Policy, window: int = 10) -> list[float]:
+    hist = sequence_to_history(rec["agent_id"], rec["calls"], policy)
+    return list(model.score_batch([(rec["agent_id"], hist[max(0, i + 1 - window):i + 1]) for i in range(len(hist))]))
+
+
+def evaluate_training_coverage(settings: Any, limit: int | None) -> dict[str, Any]:
+    """E1. Does adding long sessions (built only from TRAINING sequences) to Isolation Forest training fix
+    the long-session false alarms, and at what cost? Compares the shipped model with an augmented one on
+    the same held-out test data. The shipped model is not replaced by this experiment."""
+    from app.security.anomaly_detector import train_anomaly_model
+
+    policy = get_policy()
+    train = read_jsonl(settings.datasets_dir / "processed" / "normal_train.jsonl")
+    normal = read_jsonl(settings.datasets_dir / "processed" / "normal_test.jsonl", limit)
+    anomalous = read_jsonl(settings.datasets_dir / "processed" / "anomalous_test.jsonl", limit)
+    tmp = Path(tempfile.mkdtemp(prefix="coverage-"))
+    augmented = train + [{**s, "label": 0} for s in _long_sessions(train, 3)]
+    train_anomaly_model(augmented, policy, tmp / "augmented.joblib", window=10, seed=SEED, n_estimators=200)
+    models = {"shipped": AnomalyModel.load(settings.anomaly_model_file, policy),
+              "augmented_long_sessions": AnomalyModel.load(tmp / "augmented.joblib", policy)}
+    long_test = _long_sessions(normal, 10)
+    out: dict[str, Any] = {"augmentation": "training sequences + sessions of 3 consecutive training sequences "
+                                           "(same agent); test data untouched", "results": {}}
+    for name, model in models.items():
+        n = [_seq_windows_scores(model, r, policy) for r in normal]
+        a = [max(_seq_windows_scores(model, r, policy)) for r in anomalous]
+        long = [_seq_windows_scores(model, r, policy) for r in long_test]
+        first_window_alarms = sum(s[0] >= THRESHOLD for s in n if s)
+        seq_alarms = sum(max(s) >= THRESHOLD for s in n if s)
+        out["results"][name] = {
+            "short_sequence_fpr": round(seq_alarms / max(1, len(n)), 4),
+            "recall": round(sum(x >= THRESHOLD for x in a) / max(1, len(a)), 4),
+            "long_session_fpr": round(sum(max(s) >= THRESHOLD for s in long) / max(1, len(long)), 4),
+            "long_session_window_false_alarm_rate": round(
+                sum(x >= THRESHOLD for s in long for x in s) / max(1, sum(len(s) for s in long)), 4),
+            "share_of_short_sequence_alarms_on_first_call": round(first_window_alarms / max(1, seq_alarms), 4),
+        }
+    return out
+
+
+async def _replay_sessions(sessions: list[dict[str, Any]], mode: str) -> dict[str, Any]:
+    import uuid
+
+    from app.gateway.factory import build_gateway
+    from app.mcp.schemas import ToolCallContext, ToolCallRequest
+    from app.mcp.tools import reset_sandbox
+
+    reset_sandbox()
+    gw = build_gateway(events_db=Path(tempfile.mkdtemp()) / f"long_{mode}.db", detection_mode=mode)
+    decisions: Counter = Counter()
+    sessions_elevated = 0
+    for k, sess in enumerate(sessions):
+        clock, elevated = 1_750_000_000.0, False
+        for call in sess["calls"]:
+            clock += float(call.get("dt_seconds", 1.0))
+            resp = await gw.handle(ToolCallRequest(
+                request_id=uuid.uuid4().hex, agent_id=sess["agent_id"], tool=call["tool"],
+                parameters=call.get("parameters") or {},
+                context=ToolCallContext(session_id=f"long-{mode}-{k}", timestamp=clock)))
+            decisions[resp.decision.value] += 1
+            elevated = elevated or resp.decision.value in ("HUMAN_APPROVAL_REQUIRED", "BLOCK")
+        sessions_elevated += elevated
+    total = sum(decisions.values())
+    return {"sessions": len(sessions), "calls": total,
+            "decision_share": {d: round(c / total, 4) for d, c in sorted(decisions.items())},
+            "sessions_with_any_hold_or_block": round(sessions_elevated / max(1, len(sessions)), 4)}
+
+
+def evaluate_long_session_gateway(settings: Any, limit: int | None) -> dict[str, Any]:
+    """E2. What do long-session false alarms mean operationally? Replay long benign sessions through the
+    full gateway (both modes) and report the decision mix."""
+    import asyncio
+
+    normal = read_jsonl(settings.datasets_dir / "processed" / "normal_test.jsonl", limit)
+    sessions = _long_sessions(normal, 10)[: (limit or 60)]
+    return {mode: asyncio.run(_replay_sessions(sessions, mode)) for mode in MODES}
+
+
 # =============================================================================== figures / report
 COLORS = {"rules": "#2a78d6", "ml": "#eb6834", "heuristic": "#2a78d6", "markov": "#3a9a5b"}
 SURFACE, INK, MUTED, GRID = "#fcfcfb", "#1f1f1e", "#6b6a64", "#e4e3dd"
@@ -557,6 +636,27 @@ def write_report(rep: dict[str, Any], out_dir: Path) -> None:
                 md.append(f"| {size} | {names[kind]} | {x['sessions']} | {x['mean_calls_per_session']} | "
                           f"{_f(x['session_fpr'])} | {_f(x['window_false_alarm_rate'])} |")
         md.append("")
+    cov = clean.get("training_coverage")
+    if cov:
+        md += ["## E. Long sessions: training coverage and operational impact", "",
+               "### E1. Isolation Forest trained with long sessions (experiment; shipped model unchanged)", "",
+               f"Augmentation: {cov['augmentation']}.", "",
+               "| Model | Recall | Short-sequence FPR | Long-session FPR | Long-session per-window false alarms | "
+               "Short-sequence alarms on the first call |", "|---|---|---|---|---|---|"]
+        for name, x in cov["results"].items():
+            md.append(f"| {name} | {_f(x['recall'])} | {_f(x['short_sequence_fpr'])} | {_f(x['long_session_fpr'])} | "
+                      f"{_f(x['long_session_window_false_alarm_rate'])} | "
+                      f"{_f(x['share_of_short_sequence_alarms_on_first_call'])} |")
+        md.append("")
+    lg = clean.get("long_session_gateway")
+    if lg:
+        md += ["### E2. Long benign sessions through the full gateway", "",
+               "| Mode | Sessions | Calls | Decision share | Sessions with any hold/block |", "|---|---|---|---|---|"]
+        for mode, x in lg.items():
+            md.append(f"| {MODE_LABEL[mode]} | {x['sessions']} | {x['calls']} | "
+                      + ", ".join(f"{k}: {v}" for k, v in x["decision_share"].items())
+                      + f" | {_f(x['sessions_with_any_hold_or_block'])} |")
+        md.append("")
     if clean.get("figures"):
         md += ["## Figures", ""] + [f"![{Path(f).stem}]({f})" for f in clean["figures"]] + [""]
     (out_dir / "evaluation_extended.md").write_text("\n".join(md))
@@ -580,6 +680,11 @@ def run(out_dir: Path, limit: int | None = None, skip: set[str] | None = None) -
         t = time.perf_counter()
         rep["anomaly"] = evaluate_anomaly_extended(settings, limit)
         print(f"[ext] anomaly in {time.perf_counter() - t:.1f}s")
+    if "long_sessions" not in skip:
+        t = time.perf_counter()
+        rep["training_coverage"] = evaluate_training_coverage(settings, limit)
+        rep["long_session_gateway"] = evaluate_long_session_gateway(settings, limit)
+        print(f"[ext] long sessions in {time.perf_counter() - t:.1f}s")
     rep["figures"] = make_figures(rep, out_dir / "figures")
     write_report(rep, out_dir)
     print(f"[ext] wrote {out_dir}/evaluation_extended.json, evaluation_extended.md and {len(rep['figures'])} figures")
@@ -590,7 +695,8 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", default=str(ROOT / "reports"))
     p.add_argument("--limit", type=int, default=None, help="quick run: rows per dataset")
-    p.add_argument("--skip", nargs="*", default=[], choices=["generalisation", "adversarial", "workspace", "anomaly"])
+    p.add_argument("--skip", nargs="*", default=[], choices=["generalisation", "adversarial", "workspace", "anomaly",
+                                                              "long_sessions"])
     a = p.parse_args(argv)
     run(Path(a.out), a.limit, set(a.skip))
 

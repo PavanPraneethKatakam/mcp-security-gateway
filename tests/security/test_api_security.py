@@ -286,3 +286,21 @@ def test_security_headers_are_set(prod):
     r = prod.get(READ, headers=H("viewer"))
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["cache-control"] == "no-store"
+
+
+def test_dev_trusted_cidrs_are_ignored_in_production():
+    s = get_settings().model_copy(update={"env": "production", "api_keys": _key_spec(),
+                                          "dev_trusted_cidrs": "0.0.0.0/0"})
+    auth = Authenticator(s)
+    assert auth.dev_role is None and auth.dev_networks == []
+
+
+def test_dev_trusted_cidrs_extend_the_dev_principal_only_in_development():
+    auth = Authenticator(get_settings().model_copy(update={"dev_trusted_cidrs": "172.16.0.0/12"}))
+    assert auth._in_dev_network("172.18.0.1") and not auth._in_dev_network("8.8.8.8")
+
+
+async def test_agent_client_sends_bearer_token():
+    from app.gateway.interceptor import GatewayToolClient
+    c = GatewayToolClient("research-agent", api_url="http://127.0.0.1:1", api_token="tok-0123456789abcdef")
+    assert c._headers == {"Authorization": "Bearer tok-0123456789abcdef"}

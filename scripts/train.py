@@ -45,7 +45,7 @@ def main() -> None:
     parser.add_argument("--model", choices=["injection", "anomaly", "all"], default="all")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=2, help="injection: fine-tuning epochs")
-    parser.add_argument("--max-length", type=int, default=256, help="injection: max tokens per text")
+    parser.add_argument("--max-length", type=int, default=128, help="injection: max tokens per text (the shipped model used 128)")
     parser.add_argument("--max-train", type=int, default=None, help="injection: cap training texts (quick runs)")
     parser.add_argument("--no-download", dest="download", action="store_false",
                         help="injection: do not fetch the public deepset/prompt-injections dataset")
