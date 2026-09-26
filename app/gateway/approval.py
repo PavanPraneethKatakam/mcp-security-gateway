@@ -1,118 +1,128 @@
 """Human-in-the-loop approval queue for HUMAN_APPROVAL_REQUIRED decisions.
 
-Pending requests expose only redacted parameters. The raw request is held in memory only,
-so it can be executed if a human approves it before expiry; it is never persisted or logged.
+This module owns the approval *records*; it has no execution path of its own. Executing an approved
+call is done only by ``SecurityGateway.resolve_approval``, which re-validates the request first
+(see docs/approval-security.md). Guarantees provided here:
+
+* **Binding** — each record carries ``request_hash`` = HMAC-SHA256(secret, canonical JSON of the
+  full original request). The raw request is stored encrypted in the state store; at approval time
+  it is decrypted, re-hashed and compared in constant time, so a modified request (parameters, tool,
+  agent, session, context) — or a record swapped onto another request — is detected.
+* **Atomic lifecycle** — PENDING -> APPROVED | DENIED | EXPIRED through compare-and-set transitions
+  in the state store. A second approval, an approval after expiry or after denial, and concurrent
+  approvals from several replicas can never all succeed; exactly one transition wins.
+* **Redaction** — records expose only redacted parameters; raw data is deleted on resolution/expiry.
 """
 
 from __future__ import annotations
 
-import threading
+import hashlib
+import hmac
+import json
 import time
-import uuid
-from enum import Enum
+from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel, Field
+from app.config import Policy
+from app.gateway.state import StateStore
+from app.mcp.schemas import ApprovalRecord, ApprovalStatus, ToolCallRequest
 
-from app.mcp.schemas import ToolCallRequest
+__all__ = ["ApprovalError", "ApprovalManager", "ApprovalRecord", "ApprovalStatus", "canonical_request"]
 
-
-class ApprovalStatus(str, Enum):
-    PENDING = "PENDING"
-    APPROVED = "APPROVED"
-    DENIED = "DENIED"
-    EXPIRED = "EXPIRED"
-
-
-class ApprovalRequest(BaseModel):
-    approval_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
-    event_id: str
-    request_id: str
-    agent_id: str | None
-    tool: str
-    parameters: dict[str, Any]          # redacted
-    risk_score: float
-    reasons: list[str]
-    created_at: float = Field(default_factory=time.time)
-    expires_at: float
-    status: ApprovalStatus = ApprovalStatus.PENDING
-    decided_at: float | None = None
-    decided_by: str | None = None
-    note: str | None = None
-    tool_result: Any | None = None
-    tool_error: str | None = None
+AuditHook = Callable[..., None]
 
 
 class ApprovalError(Exception):
-    def __init__(self, message: str, status_code: int) -> None:
+    """Approval API error with the HTTP status it maps to (404 missing, 409 conflict, 410 expired)."""
+
+    def __init__(self, message: str, status_code: int, kind: str = "error") -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.kind = kind
+
+
+def canonical_request(req: ToolCallRequest) -> str:
+    """Deterministic serialisation of every field that defines what would be executed and why."""
+    return json.dumps(req.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 class ApprovalManager:
-    def __init__(self, ttl_seconds: float) -> None:
-        self.ttl = ttl_seconds
-        self._items: dict[str, ApprovalRequest] = {}
-        self._raw: dict[str, ToolCallRequest] = {}
-        self._lock = threading.Lock()
+    def __init__(self, state: StateStore, ttl_seconds: float, secret: str,
+                 audit: AuditHook | None = None) -> None:
+        self.state = state
+        self.ttl = float(ttl_seconds)
+        self._key = hashlib.sha256(("approval-hmac:" + secret).encode()).digest()
+        self._audit = audit or (lambda *a, **k: None)
 
+    # ------------------------------------------------------------------ hashing
+    def request_hash(self, req: ToolCallRequest) -> str:
+        return hmac.new(self._key, canonical_request(req).encode(), hashlib.sha256).hexdigest()
+
+    def verify_hash(self, req: ToolCallRequest, expected: str) -> bool:
+        return hmac.compare_digest(self.request_hash(req), expected)
+
+    # ------------------------------------------------------------------ create
     def create(self, *, event_id: str, request: ToolCallRequest, redacted_params: dict[str, Any],
-               risk_score: float, reasons: list[str], now: float | None = None) -> ApprovalRequest:
+               risk_score: float, reasons: list[str], policy: Policy,
+               scores: dict[str, float] | None = None, now: float | None = None) -> ApprovalRecord:
         now = time.time() if now is None else now
-        item = ApprovalRequest(
-            event_id=event_id, request_id=request.request_id or "", agent_id=request.agent_id,
-            tool=request.tool, parameters=redacted_params, risk_score=risk_score, reasons=reasons,
-            created_at=now, expires_at=now + self.ttl,
+        record = ApprovalRecord(
+            event_id=event_id, request_id=request.request_id or "", request_hash=self.request_hash(request),
+            agent_id=request.agent_id, session_id=request.context.session_id, tool=request.tool,
+            parameters=redacted_params, risk_score=risk_score, reasons=list(reasons),
+            analyzer_scores=dict(scores or {}), policy_version=policy.policy_version,
+            policy_hash=policy.policy_hash, created_at=now, expires_at=now + self.ttl,
         )
-        with self._lock:
-            self._items[item.approval_id] = item
-            self._raw[item.approval_id] = request
-        return item
+        self.state.create_approval(record, canonical_request(request))
+        self._audit("approval_requested", event_id=event_id, approval_id=record.approval_id,
+                    tool=record.tool, agent_id=record.agent_id, session_id=record.session_id,
+                    risk_score=risk_score, policy_version=record.policy_version,
+                    expires_at=record.expires_at)
+        return record
 
-    def _expire(self, now: float) -> None:
-        for aid, item in self._items.items():
-            if item.status == ApprovalStatus.PENDING and now >= item.expires_at:
-                item.status = ApprovalStatus.EXPIRED
-                item.decided_at = now
-                self._raw.pop(aid, None)
+    # ------------------------------------------------------------------ read
+    def expire_due(self, now: float | None = None) -> list[ApprovalRecord]:
+        expired = self.state.expire_due(time.time() if now is None else now)
+        for rec in expired:
+            self._audit("approval_expired", principal="gateway", event_id=rec.event_id,
+                        approval_id=rec.approval_id, tool=rec.tool, agent_id=rec.agent_id)
+        return expired
 
-    def list(self, status: ApprovalStatus | None = None) -> list[ApprovalRequest]:
-        with self._lock:
-            self._expire(time.time())
-            items = list(self._items.values())
+    def list(self, status: ApprovalStatus | None = None) -> list[ApprovalRecord]:
+        self.expire_due()
+        items = self.state.list_approvals()
         if status:
             items = [i for i in items if i.status == status]
         return sorted(items, key=lambda i: i.created_at, reverse=True)
 
-    def get(self, approval_id: str) -> ApprovalRequest:
-        with self._lock:
-            self._expire(time.time())
-            item = self._items.get(approval_id)
-        if item is None:
-            raise ApprovalError(f"approval '{approval_id}' not found", 404)
-        return item
+    def get(self, approval_id: str) -> ApprovalRecord:
+        self.expire_due()
+        rec = self.state.get_approval(approval_id)
+        if rec is None:
+            raise ApprovalError(f"approval '{approval_id}' not found", 404, "not_found")
+        return rec
 
-    def resolve(self, approval_id: str, approve: bool, reviewer: str | None = None,
-                note: str | None = None) -> tuple[ApprovalRequest, ToolCallRequest | None]:
-        """Mark a pending approval approved/denied. Returns the raw request when approved."""
-        with self._lock:
-            now = time.time()
-            self._expire(now)
-            item = self._items.get(approval_id)
-            if item is None:
-                raise ApprovalError(f"approval '{approval_id}' not found", 404)
-            if item.status == ApprovalStatus.EXPIRED:
-                raise ApprovalError(f"approval '{approval_id}' expired at {item.expires_at:.0f}", 410)
-            if item.status != ApprovalStatus.PENDING:
-                raise ApprovalError(f"approval '{approval_id}' already {item.status.value}", 409)
-            item.status = ApprovalStatus.APPROVED if approve else ApprovalStatus.DENIED
-            item.decided_at = now
-            item.decided_by = reviewer
-            item.note = note
-            raw = self._raw.pop(approval_id, None)
-        return item, (raw if approve else None)
+    def load_request(self, approval_id: str) -> ToolCallRequest | None:
+        raw = self.state.get_raw_request(approval_id)
+        if raw is None:
+            return None
+        try:
+            return ToolCallRequest.model_validate_json(raw)
+        except ValueError:
+            return None
+
+    # ------------------------------------------------------------------ transitions
+    def transition(self, approval_id: str, to_status: ApprovalStatus, *, now: float,
+                   decided_by: str | None, note: str | None, resolution: str,
+                   extra: dict[str, Any] | None = None) -> bool:
+        ok = self.state.transition(approval_id, to_status, now=now, decided_by=decided_by, note=note,
+                                   resolution=resolution, extra=extra)
+        if ok:
+            self.state.delete_raw_request(approval_id)
+        return ok
+
+    def record_result(self, approval_id: str, **fields: Any) -> None:
+        self.state.update_approval_result(approval_id, **fields)
 
     def clear(self) -> None:
-        with self._lock:
-            self._items.clear()
-            self._raw.clear()
+        self.state.clear()

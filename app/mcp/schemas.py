@@ -102,6 +102,50 @@ class SecurityEvent(BaseModel):
     approval_id: str | None = None
     latency_ms: float = 0.0
     detection_mode: str = "ml"
+    policy_version: str | None = None       # version+hash of the policy that made the decision
+    submitted_by: str | None = None         # authenticated principal that submitted the call (API)
+
+
+class ApprovalStatus(str, Enum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    DENIED = "DENIED"
+    EXPIRED = "EXPIRED"
+
+
+class ApprovalRecord(BaseModel):
+    """Immutable record of a call held for human approval.
+
+    Identity fields (event/request/agent/session/tool, request_hash, policy) are fixed at creation;
+    only the lifecycle fields change, and only through atomic PENDING -> terminal transitions.
+    ``parameters`` are redacted; the raw request lives encrypted in the state store until resolution.
+    """
+
+    approval_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    event_id: str
+    request_id: str
+    request_hash: str                       # HMAC-SHA256 over the canonical original request
+    agent_id: str | None
+    session_id: str | None = None
+    tool: str
+    parameters: dict[str, Any]              # redacted
+    risk_score: float
+    decision: Decision = Decision.HUMAN_APPROVAL_REQUIRED
+    reasons: list[str]
+    analyzer_scores: dict[str, float] = Field(default_factory=dict)
+    policy_version: str
+    policy_hash: str
+    created_at: float = Field(default_factory=time.time)
+    expires_at: float
+    status: ApprovalStatus = ApprovalStatus.PENDING
+    decided_at: float | None = None
+    decided_by: str | None = None           # authenticated principal, never a client-supplied name
+    note: str | None = None
+    resolution: str | None = None           # approved | denied | expired | revalidation_failed: ...
+    revalidation: dict[str, Any] | None = None
+    executed: bool = False
+    tool_result: Any | None = None
+    tool_error: str | None = None
 
 
 class GatewayResponse(BaseModel):

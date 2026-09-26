@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -7,6 +8,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -207,10 +209,13 @@ class RuleBasedInjectionDetector:
 class MLInjectionClassifier:
     """Lazy DistilBERT-based injection classifier with safe fallback behaviour."""
 
-    def __init__(self, model_dir: Path, max_length: int = 256) -> None:
+    def __init__(self, model_dir: Path, max_length: int | None = None) -> None:
         self.model_dir = Path(model_dir)
+        # Inference must use the sequence length the model was trained with (metadata max_length).
+        # An earlier version used 256 at inference against 128 in training (train/serve skew).
         self.max_length = max_length
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()   # HF fast tokenizers are not safe for concurrent use
         self._model: Any = None
         self._tokenizer: Any = None
         self._available = False
@@ -245,6 +250,8 @@ class MLInjectionClassifier:
                     str(self.model_dir), local_files_only=True
                 )
                 self._model.eval()
+                if self.max_length is None:
+                    self.max_length = int(self._metadata.get("max_length", 128))
                 self._available = True
                 self._load_error = None
                 return True
@@ -288,17 +295,17 @@ class MLInjectionClassifier:
         import torch
 
         results: list[float] = []
-        batch_size = 16
+        batch_size = 32
         for start in range(0, len(texts), batch_size):
             batch = texts[start : start + batch_size]
-            encoded = self._tokenizer(
-                batch,
-                padding=True,
-                truncation=True,
-                max_length=self.max_length,
-                return_tensors="pt",
-            )
-            with torch.no_grad():
+            with self._infer_lock, torch.inference_mode():
+                encoded = self._tokenizer(
+                    batch,
+                    padding=True,
+                    truncation=True,
+                    max_length=self.max_length or 128,
+                    return_tensors="pt",
+                )
                 outputs = self._model(**encoded)
             logits = outputs.logits
             probs = torch.softmax(logits, dim=1)
@@ -311,20 +318,86 @@ class MLInjectionClassifier:
         return results
 
 
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def model_segments(text: str, max_chars: int = 400, overlap: int = 80) -> list[str]:
+    """Split text into model-sized segments of whole sentences/lines (<= ``max_chars``).
+
+    The classifier was trained on short texts (<= 128 tokens). Scoring a long document as one
+    sequence both truncates it (an instruction past the cut-off is never seen) and presents the model
+    with an input unlike anything it was trained on; scoring sentence-aligned segments and taking the
+    maximum avoids both. A single sentence longer than ``max_chars`` is split with ``overlap``.
+    """
+    parts = [p.strip() for p in _SENTENCE_SPLIT.split(text) if p and p.strip()]
+    segments: list[str] = []
+    current = ""
+    for part in parts:
+        if len(part) > max_chars:
+            if current:
+                segments.append(current)
+                current = ""
+            step = max_chars - overlap
+            segments.extend(part[i:i + max_chars] for i in range(0, max(1, len(part) - overlap), step))
+            continue
+        if current and len(current) + 1 + len(part) > max_chars:
+            segments.append(current)
+            current = part
+        else:
+            current = f"{current} {part}".strip()
+    if current:
+        segments.append(current)
+    return segments or ([text] if text.strip() else [])
+
+
+def extract_text_values(value: Any, min_len: int = 12) -> list[str]:
+    """Natural-language string values inside a (tool result) structure: strings of >= ``min_len``
+    characters that contain whitespace. JSON keys, paths, ids and numbers are not scanned — the JSON
+    serialisation itself is not attacker content and skews the classifier."""
+    out: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str) and len(v) >= min_len and any(c.isspace() for c in v.strip()):
+            out.append(v)
+
+    walk(value)
+    return out
+
+
 class PromptInjectionDetector:
     """Public text scorer that combines ML and rule-based signals.
 
-    ``mode="ml"`` with a loaded model: score = 1 - (1 - p_ml) * (1 - rule_score) (noisy-OR).
+    ``mode="ml"`` with a loaded model: score = 1 - (1 - p_ml) * (1 - rule_score) (noisy-OR), where
+    p_ml is the maximum classifier probability over model-sized segments and rule_score the maximum
+    rule score over rule chunks.
     ``mode="ml"`` without a usable model: rule score, method "fallback".
-    ``mode="rules"``: rule score only (the baseline).
+    ``mode="rules"``: rule score only (the baseline; unchanged by the segmenting above).
+
+    Classifier probabilities are cached per segment (LRU keyed by SHA-256 of the text), so repeated
+    inputs — pinned tool descriptions, re-sent tool outputs — do not pay for inference twice. The
+    cache is a pure function of the text and the loaded model, so it never changes a decision.
     """
 
-    def __init__(self, mode: str, model_dir: Path) -> None:
+    RULE_CHUNK_CHARS = 1500
+    RULE_CHUNK_OVERLAP = 200
+
+    def __init__(self, mode: str, model_dir: Path, cache_size: int = 2048) -> None:
         self.mode = mode
         self.model_dir = Path(model_dir)
         self._rules = RuleBasedInjectionDetector()
         self._ml = MLInjectionClassifier(self.model_dir)
         self._ml_attempted = False
+        self._cache: OrderedDict[str, float] = OrderedDict()
+        self._cache_size = max(0, int(cache_size))
+        self._cache_lock = threading.Lock()
+        self.cache_hits = 0
+        self.cache_misses = 0
 
     def _ensure_ml(self) -> bool:
         if not self._ml_attempted:
@@ -332,20 +405,12 @@ class PromptInjectionDetector:
             self._ml.load()
         return self._ml.available
 
-    @staticmethod
-    def _chunk_text(text: str) -> list[str]:
-        limit = 1500
-        overlap = 200
-        step = limit - overlap
+    @classmethod
+    def _chunk_text(cls, text: str) -> list[str]:
+        limit, step = cls.RULE_CHUNK_CHARS, cls.RULE_CHUNK_CHARS - cls.RULE_CHUNK_OVERLAP
         if len(text) <= limit:
             return [text]
-
-        chunks: list[str] = []
-        start = 0
-        while start < len(text):
-            chunks.append(text[start : start + limit])
-            start += step
-        return chunks
+        return [text[start:start + limit] for start in range(0, len(text), step)]
 
     def _empty_result(self) -> dict[str, Any]:
         return {
@@ -356,84 +421,97 @@ class PromptInjectionDetector:
             "reasons": ["empty text"],
         }
 
+    # ------------------------------------------------------------- ML with cache
+    def _ml_probabilities(self, segments: list[str]) -> list[float]:
+        keys = [hashlib.sha256(seg.encode()).hexdigest() for seg in segments]
+        probs: dict[str, float] = {}
+        missing: list[tuple[str, str]] = []
+        with self._cache_lock:
+            for key, seg in zip(keys, segments):
+                if key in probs:
+                    continue
+                if key in self._cache:
+                    self._cache.move_to_end(key)
+                    probs[key] = self._cache[key]
+                    self.cache_hits += 1
+                else:
+                    missing.append((key, seg))
+        unique_missing = list(dict(missing).items())
+        if unique_missing:
+            self.cache_misses += len(unique_missing)
+            computed = self._ml.predict_proba([seg for _, seg in unique_missing])
+            with self._cache_lock:
+                for (key, _), p in zip(unique_missing, computed):
+                    probs[key] = p
+                    if self._cache_size:
+                        self._cache[key] = p
+                        self._cache.move_to_end(key)
+                        while len(self._cache) > self._cache_size:
+                            self._cache.popitem(last=False)
+        return [probs[k] for k in keys]
+
+    # ------------------------------------------------------------- scoring
     def score_text(self, text: str) -> dict[str, Any]:
         """Score a single text."""
         return self.score_texts([text])[0]
 
+    def score_tool_output(self, result: Any) -> dict[str, Any] | None:
+        """Score the natural-language content of a tool result; None when there is none."""
+        texts = [result] if isinstance(result, str) else extract_text_values(result)
+        text = "\n".join(t for t in texts if t and t.strip())
+        return self.score_text(text) if text.strip() else None
+
     def score_texts(self, texts: list[str]) -> list[dict[str, Any]]:
-        """Batch score multiple texts, chunking long inputs and batching ML inference."""
+        """Batch score multiple texts: rules per rule-chunk, ML per model segment, one ML batch."""
         results: list[dict[str, Any]] = [self._empty_result() for _ in texts]
-        chunks_per_text: list[list[int]] = []
-        all_chunks: list[str] = []
+        use_ml = self.mode == "ml" and any(t and t.strip() for t in texts) and self._ensure_ml()
 
+        segments_per_text: list[list[str]] = []
+        all_segments: list[str] = []
         for text in texts:
-            idxs: list[int] = []
-            if text and text.strip():
-                for chunk in self._chunk_text(text):
-                    idxs.append(len(all_chunks))
-                    all_chunks.append(chunk)
-            chunks_per_text.append(idxs)
+            segs = model_segments(text) if (use_ml and text and text.strip()) else []
+            segments_per_text.append(segs)
+            all_segments.extend(segs)
 
-        rule_records: list[tuple[float, list[str]]] = []
-        for chunk in all_chunks:
-            rule_score, rule_reasons, _ = self._rules.score(chunk)
-            rule_records.append((clamp(rule_score), rule_reasons))
+        ml_probs: list[float] | None = None
+        if use_ml and all_segments:
+            try:
+                ml_probs = self._ml_probabilities(all_segments)
+            except Exception as exc:
+                logger.warning("Prompt injection model prediction failed: %s", exc)
+                ml_probs = None
 
-        ml_scores: list[float] | None = None
-        if self.mode == "ml" and all_chunks:
-            if self._ensure_ml():
-                try:
-                    ml_scores = self._ml.predict_proba(all_chunks)
-                except Exception as exc:
-                    logger.warning("Prompt injection model prediction failed: %s", exc)
-                    ml_scores = None
-
-        for text_idx, chunk_indices in enumerate(chunks_per_text):
-            if not chunk_indices:
+        offset = 0
+        for i, text in enumerate(texts):
+            n_segs = len(segments_per_text[i])
+            seg_probs = ml_probs[offset:offset + n_segs] if ml_probs is not None else []
+            offset += n_segs
+            if not text or not text.strip():
                 continue
 
-            best: dict[str, Any] | None = None
-            for chunk_idx in chunk_indices:
-                rule_score, rule_reasons = rule_records[chunk_idx]
+            rule_score, rule_reasons = 0.0, []
+            for chunk in self._chunk_text(text):
+                score, reasons, _ = self._rules.score(chunk)
+                if clamp(score) > rule_score or not rule_reasons:
+                    rule_score, rule_reasons = clamp(score), reasons
 
-                if ml_scores is not None:
-                    ml_score = ml_scores[chunk_idx]
-                    # Noisy-OR: either detector alone can carry the score (a confident
-                    # classifier on text no rule matches), and agreement reinforces it.
-                    score = clamp(1.0 - (1.0 - ml_score) * (1.0 - rule_score))
-                    result = {
-                        "score": score,
-                        "method": "ml",
-                        "rule_score": rule_score,
-                        "ml_score": float(ml_score),
-                        "reasons": rule_reasons
-                        + [f"ML classifier probability {ml_score:.2f}"],
-                    }
-                elif self.mode == "rules":
-                    result = {
-                        "score": rule_score,
-                        "method": "rules",
-                        "rule_score": rule_score,
-                        "ml_score": None,
-                        "reasons": rule_reasons,
-                    }
-                else:
-                    result = {
-                        "score": rule_score,
-                        "method": "fallback",
-                        "rule_score": rule_score,
-                        "ml_score": None,
-                        "reasons": [
-                            "ML model unavailable; using rule-based fallback"
-                        ]
-                        + rule_reasons,
-                    }
-
-                if best is None or result["score"] > best["score"]:
-                    best = result
-
-            results[text_idx] = best if best is not None else self._empty_result()
-
+            if ml_probs is not None and seg_probs:
+                ml_score = max(seg_probs)
+                results[i] = {
+                    "score": clamp(1.0 - (1.0 - ml_score) * (1.0 - rule_score)),
+                    "method": "ml",
+                    "rule_score": rule_score,
+                    "ml_score": float(ml_score),
+                    "segments": n_segs,
+                    "reasons": rule_reasons + [f"ML classifier probability {ml_score:.2f}"],
+                }
+            elif self.mode == "rules":
+                results[i] = {"score": rule_score, "method": "rules", "rule_score": rule_score,
+                              "ml_score": None, "reasons": rule_reasons}
+            else:
+                results[i] = {"score": rule_score, "method": "fallback", "rule_score": rule_score,
+                              "ml_score": None,
+                              "reasons": ["ML model unavailable; using rule-based fallback"] + rule_reasons}
         return results
 
     def info(self) -> dict[str, Any]:
@@ -445,6 +523,8 @@ class PromptInjectionDetector:
                 "model_available": self._ml.available,
                 "model_dir": str(self.model_dir),
                 "load_error": self._ml.load_error,
+                "inference_max_length": self._ml.max_length,
+                "cache": {"size": len(self._cache), "hits": self.cache_hits, "misses": self.cache_misses},
                 "metadata": self._ml.metadata,
             }
 
@@ -464,6 +544,7 @@ def get_injection_detector() -> PromptInjectionDetector:
     return PromptInjectionDetector(
         mode=settings.detection_mode,
         model_dir=settings.injection_model_path,
+        cache_size=settings.injection_cache_size,
     )
 
 
@@ -511,8 +592,8 @@ class PromptInjectionAnalyzer(Analyzer):
         max_method = "rules"
         reasons: list[str] = []
 
-        for source_name, source_text in sources.items():
-            result = self.detector.score_text(source_text)
+        batch = self.detector.score_texts(list(sources.values())) if sources else []
+        for (source_name, source_text), result in zip(sources.items(), batch):
             source_results[source_name] = {
                 "score": result["score"],
                 "method": result["method"],

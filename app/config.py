@@ -3,26 +3,57 @@
 Two layers:
   * ``Settings`` — environment variables (prefix ``GATEWAY_``) for paths, modes and runtime knobs.
   * ``Policy``   — the security policy loaded from ``config/policy.yaml`` (tool registry,
-    agent manifests, weights, thresholds, overrides, allowlists).
+    agent manifests, weights, thresholds, overrides, allowlists, limits, rate limits).
+
+The policy is the gateway's security control plane, so it is validated strictly at load time
+(``PolicySchema``): unknown keys, out-of-range values, inconsistent manifests, unsafe override
+floors and duplicate YAML keys are all rejected and the gateway refuses to start (fail closed).
+Every validated policy gets a stable content hash; ``policy_version`` is recorded on every
+security event and approval so decisions stay attributable to the exact policy that made them.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+DIMENSION_NAMES = ("tool_risk", "data_sensitivity", "permission_scope",
+                   "prompt_injection", "behavioral_anomaly", "external_risk")
+OVERRIDE_NAMES = ("permission_violation", "unknown_agent", "unknown_tool",
+                  "pii_exfiltration", "suspicious_destination", "high_prompt_injection")
+# Overrides that encode hard access-control invariants: they may never be disabled and their
+# floor must keep the call out of the auto-executing tiers.
+MANDATORY_OVERRIDES = ("permission_violation", "unknown_agent", "unknown_tool")
+RATE_LIMIT_GROUPS = ("tool_call", "evaluate", "approvals", "scenarios", "admin", "train", "auth_failures")
+
+TOOL_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+AGENT_ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
+_PERMISSION_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
+_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z0-9-]{1,63}$")
+
+
+class PolicyError(ValueError):
+    """Raised when the security policy is malformed or unsafe. The gateway must not start."""
 
 
 class Settings(BaseSettings):
     """Environment-driven settings. Every field can be overridden with ``GATEWAY_<NAME>``."""
 
     model_config = SettingsConfigDict(env_prefix="GATEWAY_", env_file=".env", extra="ignore")
+
+    # "development" keeps the local workflow friction-free (unauthenticated loopback requests get
+    # ``dev_local_role``); "production" disables every development shortcut and fails closed.
+    env: Literal["development", "production"] = "development"
 
     policy_file: Path = ROOT_DIR / "config" / "policy.yaml"
     data_dir: Path = ROOT_DIR / "data"                      # runtime state: sqlite dbs, sandbox
@@ -41,12 +72,37 @@ class Settings(BaseSettings):
     # gateway's receipt time — safer in production, where an agent could fake its call spacing.
     trust_client_timestamps: bool = True
 
+    # ---- API authentication (see app/api/auth.py and docs/security-model.md)
+    # API keys: "name:role:sha256hex[:agent_id[:expires_unix]]" entries separated by commas,
+    # and/or a JSON file with a list of {"name","role","key_sha256","agent_id","expires_at"}.
+    # Only SHA-256 digests of the (high-entropy, randomly generated) keys are ever configured.
+    api_keys: str = ""
+    api_keys_file: Path | None = None
+    # Development only: requests from a loopback client that carry NO Authorization header are
+    # treated as principal "local-dev" with this role. Ignored (disabled) in production.
+    dev_local_role: Literal["none", "viewer", "operator", "admin"] = "admin"
+    # Whether X-Forwarded-For is trusted for client identity (only behind a trusted proxy).
+    trust_forwarded_for: bool = False
+
+    # ---- Shared state (sessions, approvals, rate limits): "memory" (single process, development)
+    # or "sqlite" (a shared SQLite file with atomic transitions; safe across processes/replicas
+    # that share the file). Production refuses "memory".
+    state_backend: Literal["memory", "sqlite"] = "memory"
+    state_db_path: Path | None = None                     # default: data_dir/state.db
+    # HMAC key binding approval records to the exact request. Must be shared by all replicas in
+    # production; in development a random per-process key is generated when unset.
+    approval_secret: str | None = None
+
+    # ---- ML inference
+    injection_cache_size: int = 2048                      # LRU cache of text -> score (0 disables)
+
     log_level: str = "INFO"
     log_json: bool = True
     otel_exporter_endpoint: str | None = None             # e.g. http://localhost:4318/v1/traces
     otel_console: bool = False
 
     api_url: str = "http://127.0.0.1:8000"                # used by agents/dashboard in HTTP mode
+    api_token: str | None = None                          # bearer token agents/CLI send in HTTP mode
 
     @property
     def injection_model_path(self) -> Path:
@@ -56,32 +112,208 @@ class Settings(BaseSettings):
     def anomaly_model_file(self) -> Path:
         return self.anomaly_model_path or self.models_dir / "anomaly_model" / "isolation_forest.joblib"
 
+    @property
+    def state_db_file(self) -> Path:
+        return self.state_db_path or self.data_dir / "state.db"
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+
+# ============================================================================ policy schema
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
 
 class ToolSpec(BaseModel):
     """Static registry entry for one MCP tool."""
 
-    name: str
-    category: str
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=TOOL_NAME_PATTERN)
+    category: str = Field(min_length=1, max_length=64)
     base_risk: float = Field(ge=0.0, le=1.0)
     required_permissions: list[str] = []
     accesses_sensitive_data: bool = False
     external: bool = False
-    description: str = ""
+    description: str = Field(default="", max_length=2000)
+
+    @field_validator("required_permissions")
+    @classmethod
+    def _perms(cls, v: list[str]) -> list[str]:
+        bad = [p for p in v if not _PERMISSION_RE.match(p)]
+        if bad:
+            raise ValueError(f"invalid permission names {bad}")
+        return v
 
 
 class AgentManifest(BaseModel):
     """Capability manifest for one agent (least privilege)."""
 
-    agent_id: str
-    role: str
-    allowed_tools: list[str]
+    model_config = ConfigDict(extra="forbid")
+
+    agent_id: str = Field(pattern=AGENT_ID_PATTERN)
+    role: str = Field(min_length=1, max_length=64)
+    allowed_tools: list[str] = Field(min_length=1)
     permissions: list[str] = []
     external_communication: bool = False
 
+    @field_validator("allowed_tools", "permissions")
+    @classmethod
+    def _unique(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("entries must be unique")
+        return v
+
+
+class OverrideSpec(_Strict):
+    enabled: bool
+    floor: float = Field(ge=0.0, le=1.0)
+    min_severity: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_score: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class ExternalSpec(_Strict):
+    allowlist_domains: list[str]
+    email_allowlist_domains: list[str]
+    suspicious_tlds: list[str] = Field(min_length=1)
+    suspicious_keywords: list[str] = Field(min_length=1)
+
+    @field_validator("allowlist_domains", "email_allowlist_domains")
+    @classmethod
+    def _domains(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for d in v:
+            n = str(d).strip().lower().rstrip(".")
+            n = n[2:] if n.startswith("*.") else n
+            if not _DOMAIN_RE.match(n):
+                raise ValueError(f"invalid allowlist domain {d!r}")
+            out.append(n)
+        return sorted(set(out))
+
+    @field_validator("suspicious_tlds")
+    @classmethod
+    def _tlds(cls, v: list[str]) -> list[str]:
+        out = []
+        for t in v:
+            n = str(t).strip().lower().rstrip(".")
+            n = n if n.startswith(".") else "." + n
+            if not re.match(r"^\.[a-z0-9-]{1,63}$", n):
+                raise ValueError(f"invalid suspicious TLD {t!r}")
+            out.append(n)
+        return sorted(set(out))
+
+    @field_validator("suspicious_keywords")
+    @classmethod
+    def _keywords(cls, v: list[str]) -> list[str]:
+        out = sorted({str(k).strip().lower() for k in v if str(k).strip()})
+        if not out:
+            raise ValueError("suspicious_keywords must not be empty")
+        return out
+
+
+class SessionSpec(_Strict):
+    taint_threshold: float = Field(ge=0.0, le=1.0)
+    taint_decay: float = Field(ge=0.0, le=1.0)
+    history_window: int = Field(ge=1, le=1000)
+
+
+class ApprovalsSpec(_Strict):
+    ttl_seconds: float = Field(gt=0, le=86400)
+    # What happens when the policy changed between hold and approval:
+    #   reject      — the approval can no longer execute (safest; default)
+    #   revalidate  — re-run the full analysis under the new policy and execute only if it still
+    #                 does not BLOCK
+    on_policy_change: Literal["reject", "revalidate"] = "reject"
+
+
+class LimitsSpec(_Strict):
+    max_payload_bytes: int = Field(ge=256, le=10_000_000)
+    analyzer_timeout_seconds: float = Field(gt=0, le=60)
+    duplicate_window_seconds: float = Field(ge=0, le=86400)
+    max_string_length: int = Field(default=20000, ge=64, le=1_000_000)
+    max_nesting_depth: int = Field(default=16, ge=2, le=100)
+
+
+class RateLimitSpec(_Strict):
+    requests: int = Field(ge=1, le=1_000_000)
+    per_seconds: float = Field(gt=0, le=86400)
+
+
+class PolicySchema(_Strict):
+    """Strict schema for ``config/policy.yaml``. Validated before the ``Policy`` object exists."""
+
+    version: str = Field(default="unversioned", pattern=r"^[A-Za-z0-9_.+-]{1,64}$")
+    tools: dict[str, dict[str, Any]] = Field(min_length=1)
+    unknown_tool_risk: float = Field(ge=0.0, le=1.0)
+    agents: dict[str, dict[str, Any]] = Field(min_length=1)
+    weights: dict[str, float]
+    peak_blend: float = Field(ge=0.0, le=1.0)
+    thresholds: dict[str, float]
+    overrides: dict[str, OverrideSpec]
+    external: ExternalSpec
+    session: SessionSpec
+    approvals: ApprovalsSpec
+    limits: LimitsSpec
+    rate_limits: dict[str, RateLimitSpec]
+
+    @model_validator(mode="after")
+    def _invariants(self) -> "PolicySchema":
+        tools = {n: ToolSpec(name=n, **{k: v for k, v in s.items() if k != "name"})
+                 for n, s in self.tools.items()}
+        agents = {a: AgentManifest(agent_id=a, **{k: v for k, v in m.items() if k != "agent_id"})
+                  for a, m in self.agents.items()}
+
+        if set(self.weights) != set(DIMENSION_NAMES):
+            raise ValueError(f"weights must define exactly {sorted(DIMENSION_NAMES)}")
+        if any(not (w >= 0) for w in self.weights.values()) or sum(self.weights.values()) <= 0:
+            raise ValueError("weights must be non-negative with a positive sum")
+
+        if set(self.thresholds) != {"log", "approval", "block"}:
+            raise ValueError("thresholds must define exactly log, approval, block")
+        t = self.thresholds
+        if not 0.0 < t["log"] < t["approval"] < t["block"] <= 1.0:
+            raise ValueError("thresholds must satisfy 0 < log < approval < block <= 1")
+
+        if set(self.overrides) != set(OVERRIDE_NAMES):
+            raise ValueError(f"overrides must define exactly {sorted(OVERRIDE_NAMES)}")
+        for name in MANDATORY_OVERRIDES:
+            ov = self.overrides[name]
+            if not ov.enabled:
+                raise ValueError(f"override {name!r} is a mandatory access-control invariant and cannot be disabled")
+            if ov.floor < t["approval"]:
+                raise ValueError(f"override {name!r} floor {ov.floor} would let the call auto-execute "
+                                 f"(must be >= approval threshold {t['approval']})")
+        if self.overrides["pii_exfiltration"].min_severity is None:
+            raise ValueError("override 'pii_exfiltration' requires min_severity")
+        if self.overrides["high_prompt_injection"].min_score is None:
+            raise ValueError("override 'high_prompt_injection' requires min_score")
+        if self.overrides["pii_exfiltration"].enabled and self.overrides["pii_exfiltration"].floor < t["approval"]:
+            raise ValueError("override 'pii_exfiltration' floor must be >= approval threshold")
+        if self.unknown_tool_risk < t["approval"]:
+            raise ValueError("unknown_tool_risk must be >= approval threshold (unknown tools fail closed)")
+
+        for agent in agents.values():
+            unknown = set(agent.allowed_tools) - set(tools)
+            if unknown:
+                raise ValueError(f"agent {agent.agent_id} references unknown tools {sorted(unknown)}")
+            for tool in agent.allowed_tools:
+                missing = set(tools[tool].required_permissions) - set(agent.permissions)
+                if missing:
+                    raise ValueError(f"agent {agent.agent_id} allows {tool} but lacks permissions {sorted(missing)}")
+            if not agent.external_communication and any(tools[x].external for x in agent.allowed_tools):
+                raise ValueError(f"agent {agent.agent_id} allows an external tool but external_communication is false")
+
+        if set(self.rate_limits) != set(RATE_LIMIT_GROUPS):
+            raise ValueError(f"rate_limits must define exactly {sorted(RATE_LIMIT_GROUPS)}")
+        return self
+
 
 class Policy(BaseModel):
-    """Parsed security policy."""
+    """Parsed, validated security policy (the object the gateway uses)."""
 
+    version: str = "unversioned"
     tools: dict[str, ToolSpec]
     unknown_tool_risk: float = 1.0
     agents: dict[str, AgentManifest]
@@ -91,33 +323,77 @@ class Policy(BaseModel):
     overrides: dict[str, dict[str, Any]]
     external: dict[str, list[str]]
     session: dict[str, float]
-    approvals: dict[str, float]
+    approvals: dict[str, Any]
     limits: dict[str, float]
+    rate_limits: dict[str, dict[str, float]] = Field(default_factory=dict)
+
+    @classmethod
+    def from_mapping(cls, raw: Any) -> "Policy":
+        """Validate a raw mapping against ``PolicySchema`` and build the policy (fail closed)."""
+        if not isinstance(raw, dict):
+            raise PolicyError("policy must be a mapping at the top level")
+        try:
+            schema = PolicySchema(**raw)
+        except (ValidationError, TypeError, ValueError) as exc:
+            raise PolicyError(f"invalid security policy: {exc}") from exc
+        data = schema.model_dump()
+        data["tools"] = {n: ToolSpec(name=n, **{k: v for k, v in s.items() if k != "name"})
+                         for n, s in data["tools"].items()}
+        data["agents"] = {a: AgentManifest(agent_id=a, **{k: v for k, v in m.items() if k != "agent_id"})
+                          for a, m in data["agents"].items()}
+        return cls(**data)
 
     @classmethod
     def load(cls, path: Path) -> "Policy":
-        raw = yaml.safe_load(Path(path).read_text())
-        raw["tools"] = {n: ToolSpec(name=n, **v) for n, v in raw["tools"].items()}
-        raw["agents"] = {a: AgentManifest(agent_id=a, **v) for a, v in raw["agents"].items()}
-        policy = cls(**raw)
-        policy.validate_policy()
-        return policy
+        try:
+            text = Path(path).read_text()
+        except OSError as exc:
+            raise PolicyError(f"cannot read policy file {path}: {exc}") from exc
+        try:
+            raw = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 — SafeLoader subclass
+        except yaml.YAMLError as exc:
+            raise PolicyError(f"policy file {path} is not valid YAML: {exc}") from exc
+        return cls.from_mapping(raw)
 
     def validate_policy(self) -> None:
-        """Reject inconsistent policies at startup (fail closed on bad config)."""
-        dims = {"tool_risk", "data_sensitivity", "permission_scope",
-                "prompt_injection", "behavioral_anomaly", "external_risk"}
-        if set(self.weights) != dims:
-            raise ValueError(f"weights must define exactly {sorted(dims)}")
-        if any(w < 0 for w in self.weights.values()) or sum(self.weights.values()) <= 0:
-            raise ValueError("weights must be non-negative with a positive sum")
-        t = self.thresholds
-        if not 0.0 < t["log"] < t["approval"] < t["block"] <= 1.0:
-            raise ValueError("thresholds must satisfy 0 < log < approval < block <= 1")
-        for agent in self.agents.values():
-            unknown = set(agent.allowed_tools) - set(self.tools)
-            if unknown:
-                raise ValueError(f"agent {agent.agent_id} references unknown tools {sorted(unknown)}")
+        """Re-validate this object against the strict schema (raises PolicyError)."""
+        data = self.model_dump()
+        for t in data["tools"].values():
+            t.pop("name", None)
+        for a in data["agents"].values():
+            a.pop("agent_id", None)
+        Policy.from_mapping(data)
+
+    # ------------------------------------------------------------- versioning
+    def canonical_json(self) -> str:
+        return json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+
+    @property
+    def policy_hash(self) -> str:
+        """SHA-256 of the canonical, validated policy (stable across key order/formatting)."""
+        return hashlib.sha256(self.canonical_json().encode()).hexdigest()
+
+    @property
+    def policy_version(self) -> str:
+        """Human-readable version plus a content-hash prefix, e.g. ``2026.09-1+3fa1c2d4e5b6``."""
+        return f"{self.version}+{self.policy_hash[:12]}"
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate mapping keys (an ambiguous security policy)."""
+
+
+def _construct_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+    seen: set[Any] = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
+        seen.add(key)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 
 @lru_cache
