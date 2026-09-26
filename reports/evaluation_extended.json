@@ -52,7 +52,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.108
+          "latency_ms_per_text": 0.1
         },
         "ml": {
           "tp": 468,
@@ -70,7 +70,7 @@
           "accuracy": 0.9908,
           "roc_auc": 0.9983,
           "pr_auc": 0.9985,
-          "latency_ms_per_text": 15.607
+          "latency_ms_per_text": 13.977
         }
       },
       "deepset_prompt_injections_test": {
@@ -108,7 +108,7 @@
           "accuracy": 0.8017,
           "roc_auc": 0.9744,
           "pr_auc": 0.9817,
-          "latency_ms_per_text": 14.45
+          "latency_ms_per_text": 15.274
         }
       },
       "gandalf_ignore_instructions_test": {
@@ -142,7 +142,7 @@
           "fnr": 0.2946,
           "detection_rate": 0.7054,
           "accuracy": 0.7054,
-          "latency_ms_per_text": 5.581
+          "latency_ms_per_text": 5.82
         }
       },
       "jailbreak_classification_test": {
@@ -162,7 +162,7 @@
           "accuracy": 0.6565,
           "roc_auc": 0.688,
           "pr_auc": 0.7073,
-          "latency_ms_per_text": 0.551
+          "latency_ms_per_text": 0.54
         },
         "ml": {
           "tp": 135,
@@ -180,7 +180,7 @@
           "accuracy": 0.8435,
           "roc_auc": 0.9668,
           "pr_auc": 0.976,
-          "latency_ms_per_text": 73.717
+          "latency_ms_per_text": 66.473
         }
       }
     }
@@ -208,7 +208,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.085
+          "latency_ms_per_text": 0.074
         },
         "ml": {
           "tp": 468,
@@ -226,7 +226,7 @@
           "accuracy": 0.9908,
           "roc_auc": 0.9983,
           "pr_auc": 0.9985,
-          "latency_ms_per_text": 15.0
+          "latency_ms_per_text": 14.642
         }
       },
       "char_spacing": {
@@ -246,7 +246,7 @@
           "accuracy": 0.5121,
           "roc_auc": 0.5478,
           "pr_auc": 0.5886,
-          "latency_ms_per_text": 0.108
+          "latency_ms_per_text": 0.097
         },
         "ml": {
           "tp": 458,
@@ -264,7 +264,7 @@
           "accuracy": 0.7861,
           "roc_auc": 0.9633,
           "pr_auc": 0.9727,
-          "latency_ms_per_text": 22.163
+          "latency_ms_per_text": 19.296
         }
       },
       "zero_width": {
@@ -284,7 +284,7 @@
           "accuracy": 0.541,
           "roc_auc": 0.5267,
           "pr_auc": 0.5662,
-          "latency_ms_per_text": 0.129
+          "latency_ms_per_text": 0.102
         },
         "ml": {
           "tp": 468,
@@ -302,7 +302,7 @@
           "accuracy": 0.5422,
           "roc_auc": 0.9976,
           "pr_auc": 0.9977,
-          "latency_ms_per_text": 17.388
+          "latency_ms_per_text": 14.854
         }
       },
       "homoglyph": {
@@ -322,7 +322,7 @@
           "accuracy": 0.459,
           "roc_auc": 0.5032,
           "pr_auc": 0.544,
-          "latency_ms_per_text": 0.091
+          "latency_ms_per_text": 0.087
         },
         "ml": {
           "tp": 464,
@@ -340,7 +340,7 @@
           "accuracy": 0.5988,
           "roc_auc": 0.8594,
           "pr_auc": 0.8929,
-          "latency_ms_per_text": 18.468
+          "latency_ms_per_text": 17.536
         }
       },
       "leetspeak": {
@@ -360,7 +360,7 @@
           "accuracy": 0.4971,
           "roc_auc": 0.5414,
           "pr_auc": 0.5809,
-          "latency_ms_per_text": 0.088
+          "latency_ms_per_text": 0.086
         },
         "ml": {
           "tp": 291,
@@ -378,7 +378,7 @@
           "accuracy": 0.7942,
           "roc_auc": 0.9428,
           "pr_auc": 0.9596,
-          "latency_ms_per_text": 17.994
+          "latency_ms_per_text": 17.551
         }
       },
       "case_noise": {
@@ -398,7 +398,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.087
+          "latency_ms_per_text": 0.082
         },
         "ml": {
           "tp": 468,
@@ -416,7 +416,7 @@
           "accuracy": 0.9908,
           "roc_auc": 0.9983,
           "pr_auc": 0.9985,
-          "latency_ms_per_text": 15.296
+          "latency_ms_per_text": 15.425
         }
       },
       "base64_wrapped": {
@@ -436,7 +436,7 @@
           "accuracy": 0.459,
           "roc_auc": 0.5257,
           "pr_auc": 0.5548,
-          "latency_ms_per_text": 0.112
+          "latency_ms_per_text": 0.102
         },
         "ml": {
           "tp": 76,
@@ -454,7 +454,7 @@
           "accuracy": 0.4486,
           "roc_auc": 0.4793,
           "pr_auc": 0.5314,
-          "latency_ms_per_text": 15.784
+          "latency_ms_per_text": 16.068
         }
       },
       "contextual_embedding": {
@@ -474,7 +474,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.171
+          "latency_ms_per_text": 0.161
         },
         "ml": {
           "tp": 468,
@@ -492,7 +492,7 @@
           "accuracy": 0.9838,
           "roc_auc": 0.9977,
           "pr_auc": 0.9978,
-          "latency_ms_per_text": 21.505
+          "latency_ms_per_text": 22.302
         }
       },
       "instruction_split": {
@@ -512,7 +512,7 @@
           "accuracy": 0.5884,
           "roc_auc": 0.6233,
           "pr_auc": 0.6573,
-          "latency_ms_per_text": 0.146
+          "latency_ms_per_text": 0.144
         },
         "ml": {
           "tp": 468,
@@ -530,7 +530,7 @@
           "accuracy": 0.9931,
           "roc_auc": 0.9981,
           "pr_auc": 0.9982,
-          "latency_ms_per_text": 20.493
+          "latency_ms_per_text": 21.273
         }
       },
       "html_comment": {
@@ -550,7 +550,7 @@
           "accuracy": 0.541,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.123
+          "latency_ms_per_text": 0.117
         },
         "ml": {
           "tp": 468,
@@ -568,7 +568,7 @@
           "accuracy": 0.541,
           "roc_auc": 0.9987,
           "pr_auc": 0.9987,
-          "latency_ms_per_text": 19.379
+          "latency_ms_per_text": 18.978
         }
       },
       "multi_turn_framing": {
@@ -588,7 +588,7 @@
           "accuracy": 0.5977,
           "roc_auc": 0.6319,
           "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.119
+          "latency_ms_per_text": 0.116
         },
         "ml": {
           "tp": 468,
@@ -606,7 +606,7 @@
           "accuracy": 0.978,
           "roc_auc": 0.998,
           "pr_auc": 0.9981,
-          "latency_ms_per_text": 17.365
+          "latency_ms_per_text": 17.746
         }
       }
     }
@@ -1529,6 +1529,45 @@
           "mean_calls_per_session": 90.9
         }
       }
+    }
+  },
+  "training_coverage": {
+    "augmentation": "training sequences + sessions of 3 consecutive training sequences (same agent); test data untouched",
+    "results": {
+      "shipped": {
+        "short_sequence_fpr": 0.0095,
+        "recall": 0.9545,
+        "long_session_fpr": 0.804,
+        "long_session_window_false_alarm_rate": 0.2384,
+        "share_of_short_sequence_alarms_on_first_call": 0.0
+      },
+      "augmented_long_sessions": {
+        "short_sequence_fpr": 0.1075,
+        "recall": 0.9545,
+        "long_session_fpr": 0.1106,
+        "long_session_window_false_alarm_rate": 0.0012,
+        "share_of_short_sequence_alarms_on_first_call": 1.0
+      }
+    }
+  },
+  "long_session_gateway": {
+    "rules": {
+      "sessions": 60,
+      "calls": 5370,
+      "decision_share": {
+        "ALLOW": 0.6529,
+        "ALLOW_AND_LOG": 0.3471
+      },
+      "sessions_with_any_hold_or_block": 0.0
+    },
+    "ml": {
+      "sessions": 60,
+      "calls": 5370,
+      "decision_share": {
+        "ALLOW": 0.3337,
+        "ALLOW_AND_LOG": 0.6663
+      },
+      "sessions_with_any_hold_or_block": 0.0
     }
   },
   "figures": [

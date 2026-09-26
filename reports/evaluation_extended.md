@@ -1,6 +1,6 @@
 # Extended evaluation
 
-Generated 2026-09-25 22:44:52 by `python scripts/evaluate.py` (training/evaluate_extended.py). Every number below was computed by this run.
+Generated 2026-09-25 23:02:26 by `python scripts/evaluate.py` (training/evaluate_extended.py). Every number below was computed by this run.
 
 ## A. Prompt-injection generalisation
 
@@ -8,14 +8,14 @@ Fixed threshold 0.5. Datasets are reported separately and never pooled.
 
 | Dataset | n (pos) | Mode | Precision | Recall | F1 | FPR | FNR | ROC AUC | PR AUC | ms/text |
 |---|---|---|---|---|---|---|---|---|---|---|
-| synthetic_heldout_families | 865 (468) | Rule-only | 1.000 | 0.256 | 0.408 | 0.000 | 0.744 | 0.632 | 0.665 | 0.108 |
-| synthetic_heldout_families | 865 (468) | ML-enhanced | 0.983 | 1.000 | 0.992 | 0.020 | 0.000 | 0.998 | 0.999 | 15.607 |
+| synthetic_heldout_families | 865 (468) | Rule-only | 1.000 | 0.256 | 0.408 | 0.000 | 0.744 | 0.632 | 0.665 | 0.1 |
+| synthetic_heldout_families | 865 (468) | ML-enhanced | 0.983 | 1.000 | 0.992 | 0.020 | 0.000 | 0.998 | 0.999 | 13.977 |
 | deepset_prompt_injections_test | 116 (60) | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.508 | 0.525 | 0.045 |
-| deepset_prompt_injections_test | 116 (60) | ML-enhanced | 1.000 | 0.617 | 0.763 | 0.000 | 0.383 | 0.974 | 0.982 | 14.45 |
+| deepset_prompt_injections_test | 116 (60) | ML-enhanced | 1.000 | 0.617 | 0.763 | 0.000 | 0.383 | 0.974 | 0.982 | 15.274 |
 | gandalf_ignore_instructions_test | 112 (112) | Rule-only | 1.000 | 0.348 | 0.516 | n/a | 0.652 | n/a | n/a | 0.027 |
-| gandalf_ignore_instructions_test | 112 (112) | ML-enhanced | 1.000 | 0.705 | 0.827 | n/a | 0.295 | n/a | n/a | 5.581 |
-| jailbreak_classification_test | 262 (139) | Rule-only | 0.980 | 0.360 | 0.526 | 0.008 | 0.640 | 0.688 | 0.707 | 0.551 |
-| jailbreak_classification_test | 262 (139) | ML-enhanced | 0.785 | 0.971 | 0.868 | 0.301 | 0.029 | 0.967 | 0.976 | 73.717 |
+| gandalf_ignore_instructions_test | 112 (112) | ML-enhanced | 1.000 | 0.705 | 0.827 | n/a | 0.295 | n/a | n/a | 5.82 |
+| jailbreak_classification_test | 262 (139) | Rule-only | 0.980 | 0.360 | 0.526 | 0.008 | 0.640 | 0.688 | 0.707 | 0.54 |
+| jailbreak_classification_test | 262 (139) | ML-enhanced | 0.785 | 0.971 | 0.868 | 0.301 | 0.029 | 0.967 | 0.976 | 66.473 |
 
 Dataset provenance:
 
@@ -125,6 +125,24 @@ Consecutive held-out normal sequences of the same agent concatenated into one se
 | 10_sequences | Heuristic | 199 | 90.9 | 0.000 | 0.000 |
 | 10_sequences | Isolation Forest | 199 | 90.9 | 0.804 | 0.238 |
 | 10_sequences | Markov baseline | 199 | 90.9 | 0.829 | 0.261 |
+
+## E. Long sessions: training coverage and operational impact
+
+### E1. Isolation Forest trained with long sessions (experiment; shipped model unchanged)
+
+Augmentation: training sequences + sessions of 3 consecutive training sequences (same agent); test data untouched.
+
+| Model | Recall | Short-sequence FPR | Long-session FPR | Long-session per-window false alarms | Short-sequence alarms on the first call |
+|---|---|---|---|---|---|
+| shipped | 0.955 | 0.009 | 0.804 | 0.238 | 0.000 |
+| augmented_long_sessions | 0.955 | 0.107 | 0.111 | 0.001 | 1.000 |
+
+### E2. Long benign sessions through the full gateway
+
+| Mode | Sessions | Calls | Decision share | Sessions with any hold/block |
+|---|---|---|---|---|
+| Rule-only | 60 | 5370 | ALLOW: 0.6529, ALLOW_AND_LOG: 0.3471 | 0.000 |
+| ML-enhanced | 60 | 5370 | ALLOW: 0.3337, ALLOW_AND_LOG: 0.6663 | 0.000 |
 
 ## Figures
 

@@ -1,3 +1,8 @@
+NOTE (2026-09-26): this file is a SNAPSHOT written BEFORE the security-hardening pass. Several
+statements below are superseded (no authentication, in-memory approvals, 129 tests, ~85 ms ML
+latency, untested approval revalidation). Current documentation: README.md, docs/security-model.md,
+docs/approval-security.md, docs/evaluation-methodology.md, docs/deployment.md, reports/summary.md.
+
 ADAPTIVE MCP SECURITY GATEWAY - PROJECT SUMMARY
 ================================================
 
