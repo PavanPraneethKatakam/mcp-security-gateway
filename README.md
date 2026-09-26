@@ -780,7 +780,7 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`. Eve
 * **Tools are simulated.** Email goes to an outbox; the shell is a simulated allowlisted sandbox.
 * **Development mode trusts loopback clients.** Production mode requires keys. The frozen console sends no credentials; `deploy/production` provides the authenticating proxy (Basic Auth over TLS → one shared operator identity, so console actions are attributed to `console-operator`, not to a person; no SSO).
 * **Audit store per host.** Shared state (sessions, approvals, rate limits) works across hosts with Redis, but each deployment volume keeps its own SQLite audit chain; the chain is unkeyed SHA-256 (detects edits by anyone who does not rewrite the rest of the chain).
-* **CI has not run on GitHub.** There is no git remote; both CI jobs were executed locally with `act` (arm64) and succeeded. The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
+* **CI runs on GitHub** (private repository; first run on GitHub-hosted x86-64 runners: test job 413 passed / 30 skipped, docker job passed). The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
 * **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic, real infrastructure, SSO, secret rotation or operations.
 
 ---

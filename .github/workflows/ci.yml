@@ -2,7 +2,7 @@
 # test and a Docker build + health check. No secrets are needed.
 # Model binaries are not committed, so ML-dependent tests skip and the gateway runs its rule fallback;
 # full ML training/evaluation is a manual step (python scripts/train.py --model all; scripts/evaluate.py).
-# Validated locally with `act` (docs/deployment.md, section 7); it has not run on GitHub-hosted runners.
+# Runs on GitHub-hosted runners; also validated locally with `act` (docs/deployment.md, section 5).
 name: ci
 
 on:

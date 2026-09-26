@@ -102,7 +102,9 @@ failing the `anomalous_behavior` scenario (now `true` in the test stack, `false`
 
 The image runs as an unprivileged user (uid 10001); state and audit data live on named volumes.
 
-## 5. Continuous integration — validated locally with `act`; NOT run on GitHub (no git remote)
+## 5. Continuous integration — TESTED on GitHub-hosted runners and locally with `act`
+
+First GitHub run (private repository, x86-64 `ubuntu-latest`): **test** job 413 passed, 30 skipped (2 min 11 s); **docker** job passed ([run](https://github.com/PavanPraneethKatakam/mcp-security-gateway/actions/runs/36275234530)). Annotations only: `actions/checkout@v4` / `setup-python@v5` still target Node.js 20 (deprecated), and `ubuntu-latest` moves to Ubuntu 26 on 2026-10-19.
 
 `.github/workflows/ci.yml`, two jobs, no secrets:
 
