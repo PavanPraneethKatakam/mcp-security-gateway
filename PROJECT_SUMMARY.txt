@@ -10,8 +10,9 @@ CURRENT STATUS (updated 2026-09-26, round 3)
   Docker: built and tested (Docker Engine 29 on Colima): redis + gateway + streamlit.
   Production-style stack: Caddy TLS proxy (console login / API keys), production mode, Redis with
          password -> python deploy/production/verify.py: 33/33 checks passed.
-  CI:    both jobs (tests, docker) executed locally with act and succeeded; NOT run on GitHub
-         (no git remote).
+  CI:    GitHub Actions (private repo PavanPraneethKatakam/mcp-security-gateway): both jobs
+         passed on GitHub-hosted runners (test: 413 passed, 30 skipped; docker: passed);
+         also validated locally with act.
   Redis: RedisStateStore implemented; 15 integration tests against a real redis-server.
   All results: reports/final_report.md (generated).
 
@@ -26,7 +27,7 @@ CURRENT STATUS (updated 2026-09-26, round 3)
        more security tests, error analysis, final report.
   Details: section 13 (work log) and section 7b (current results).
 
-  Still open: CI on GitHub-hosted runners; real infrastructure (public certificates, SSO,
+  Still open: real infrastructure (public certificates, SSO,
   secret rotation); the audit chain is per host and unkeyed; not production-ready.
 
   Sections 1-12 below describe the system as first built; where they conflict with the
@@ -981,14 +982,14 @@ Round 3 (2026-09-26)
   - Audit chain: SQLite per host, unkeyed SHA-256 (detects edits by anyone who does not
     rewrite the chain).
   - Console login is one shared operator identity (Basic Auth); no SSO.
-  - CI not run on GitHub; production stack tested on one machine with Caddy's internal CA.
+  - Production stack tested on one machine with Caddy's internal CA (not real infrastructure).
   - One training seed per model; small test sets (deepset n=114) give wide CIs.
   - Not production-ready: a security-hardened research prototype.
 
 15. SUGGESTED NEXT STEPS
 ========================
 
-  - Push to a GitHub remote so CI runs on hosted (x86-64) runners.
+  - Bump actions/checkout and actions/setup-python before Node.js 20 is removed from runners.
   - Put SSO in front of the console for per-person attribution; add key rotation.
   - Anchor the audit-chain head outside the host (or key the chain).
   - Recover external_spray recall lost to the session-boundary fix.
