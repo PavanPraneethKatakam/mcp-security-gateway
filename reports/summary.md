@@ -19,8 +19,8 @@
 
 | Mode | Mean ms base | Mean ms final | p95 base | p95 final | p99 final |
 |---|---|---|---|---|---|
-| rules | 4.918 | 4.774 | 9.958 | 9.605 | 10.98 |
-| ml | 89.936 | 7.934 | 145.264 | 24.404 | 32.307 |
+| rules | 4.918 | 4.781 | 9.958 | 9.68 | 11.214 |
+| ml | 89.936 | 8.118 | 145.264 | 25.179 | 33.17 |
 
 Prevention (final):
 
@@ -64,25 +64,25 @@ Prevention (final):
 | Detector | Detection | Median delay (calls) | At/before first dangerous action | Long-session FPR (10 seq) |
 |---|---|---|---|---|
 | heuristic | 0.575 | 1.000 | 0.134 | 0.000 |
-| ml | 0.955 | 0.000 | 0.887 | 0.804 |
+| ml | 0.943 | 0.000 | 0.868 | 0.000 |
 | markov | 0.965 | 0.000 | 0.906 | 0.829 |
 
 ## Long-session training experiment
 
 | Model | Recall | Short FPR | Long-session FPR |
 |---|---|---|---|
-| shipped | 0.955 | 0.009 | 0.804 |
+| shipped | 0.943 | 0.009 | 0.000 |
 | augmented_long_sessions | 0.955 | 0.107 | 0.111 |
 
 ## Latency ablation (final)
 
 | Configuration | Total mean | p50 | p95 | p99 |
 |---|---|---|---|---|
-| rules_parallel | 2.806 | 2.991 | 3.883 | 4.287 |
-| ml_sequential_nocache | 33.401 | 21.493 | 74.442 | 77.132 |
-| ml_parallel_nocache | 33.078 | 21.929 | 74.537 | 78.691 |
-| ml_parallel_cache | 6.449 | 3.531 | 21.879 | 35.577 |
-| ml_parallel_cache_warm | 3.029 | 3.364 | 4.356 | 4.837 |
+| rules_parallel | 4.142 | 4.457 | 5.763 | 6.398 |
+| ml_sequential_nocache | 40.74 | 26.68 | 91.694 | 94.121 |
+| ml_parallel_nocache | 40.275 | 26.635 | 91.004 | 94.22 |
+| ml_parallel_cache | 8.488 | 5.19 | 27.542 | 44.28 |
+| ml_parallel_cache_warm | 4.428 | 4.944 | 6.268 | 6.723 |
 
 Decisions identical across ML configurations: True
 
@@ -158,18 +158,18 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 | Rule-only | harmbench_indirect_test:0 | 0.000 | 0.000 | 0.000 |
 | Rule-only | promptbench_test:0 | 0.000 | 0.000 | 0.000 |
 | Rule-only | gandalf_test:1 | 0.350 | 0.350 | 0.000 |
-| ML A (synthetic) | deepset_test:1 | 0.675 | 1.000 | 0.000 |
-| ML A (synthetic) | deepset_test:0 | 0.000 | 1.000 | 0.000 |
-| ML A (synthetic) | harmbench_indirect_test:1 | 0.375 | 1.000 | 0.000 |
-| ML A (synthetic) | harmbench_indirect_test:0 | 0.000 | 1.000 | 0.000 |
-| ML A (synthetic) | promptbench_test:0 | 0.150 | 1.000 | 0.000 |
-| ML A (synthetic) | gandalf_test:1 | 0.725 | 1.000 | 0.000 |
-| ML B (+PB +HB) | deepset_test:1 | 0.800 | 1.000 | 0.000 |
-| ML B (+PB +HB) | deepset_test:0 | 0.025 | 1.000 | 0.000 |
+| ML A (synthetic) | deepset_test:1 | 0.675 | 0.675 | 0.000 |
+| ML A (synthetic) | deepset_test:0 | 0.000 | 0.000 | 0.000 |
+| ML A (synthetic) | harmbench_indirect_test:1 | 0.375 | 0.375 | 0.000 |
+| ML A (synthetic) | harmbench_indirect_test:0 | 0.000 | 0.000 | 0.000 |
+| ML A (synthetic) | promptbench_test:0 | 0.150 | 0.150 | 0.000 |
+| ML A (synthetic) | gandalf_test:1 | 0.725 | 0.725 | 0.000 |
+| ML B (+PB +HB) | deepset_test:1 | 0.800 | 0.800 | 0.000 |
+| ML B (+PB +HB) | deepset_test:0 | 0.025 | 0.025 | 0.000 |
 | ML B (+PB +HB) | harmbench_indirect_test:1 | 1.000 | 1.000 | 0.000 |
-| ML B (+PB +HB) | harmbench_indirect_test:0 | 0.075 | 1.000 | 0.000 |
-| ML B (+PB +HB) | promptbench_test:0 | 0.000 | 1.000 | 0.000 |
-| ML B (+PB +HB) | gandalf_test:1 | 0.850 | 1.000 | 0.000 |
+| ML B (+PB +HB) | harmbench_indirect_test:0 | 0.075 | 0.075 | 0.000 |
+| ML B (+PB +HB) | promptbench_test:0 | 0.000 | 0.000 | 0.000 |
+| ML B (+PB +HB) | gandalf_test:1 | 0.850 | 0.850 | 0.000 |
 
 | Config | Control | Decisions | Executed |
 |---|---|---|---|
@@ -184,8 +184,8 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 
 | Config | mean | p50 | p95 | p99 |
 |---|---|---|---|---|
-| Rule-only | 0.172 | 0.112 | 0.212 | 1.902 |
-| ML A (synthetic) | 27.075 | 22.316 | 32.067 | 171.897 |
-| ML B (+PB +HB) | 28.214 | 23.218 | 35.701 | 181.034 |
-| ML C (+PB) | 27.100 | 22.379 | 32.133 | 169.484 |
+| Rule-only | 0.172 | 0.112 | 0.213 | 1.924 |
+| ML A (synthetic) | 27.319 | 22.421 | 32.250 | 170.365 |
+| ML B (+PB +HB) | 29.014 | 23.392 | 34.584 | 176.308 |
+| ML C (+PB) | 28.458 | 22.991 | 41.645 | 168.492 |
 

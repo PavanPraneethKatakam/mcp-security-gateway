@@ -20,9 +20,9 @@ The session-boundary fix was chosen on the independent validation corpus (seed 7
 
 | Detector | Precision | Recall | F1 | FPR (1 workflow) | Median delay (calls) | At/before first dangerous action | Alarm in benign prefix | ms/call |
 |---|---|---|---|---|---|---|---|---|
-| Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 1.000 | 0.134 | 0.000 | 0.048 |
-| IF (before fix) | 0.990 | 0.955 | 0.972 | 0.009 | 0.000 | 0.887 | 0.009 | 0.096 |
-| IF (boundary fix, shipped) | 0.990 | 0.943 | 0.966 | 0.009 | 0.000 | 0.868 | 0.009 | 0.097 |
+| Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 1.000 | 0.134 | 0.000 | 0.047 |
+| IF (before fix) | 0.990 | 0.955 | 0.972 | 0.009 | 0.000 | 0.887 | 0.009 | 0.095 |
+| IF (boundary fix, shipped) | 0.990 | 0.943 | 0.966 | 0.009 | 0.000 | 0.868 | 0.009 | 0.095 |
 | Markov | 0.957 | 0.965 | 0.961 | 0.043 | 0.000 | 0.906 | 0.028 | 0.005 |
 | Markov + boundary | 0.953 | 0.965 | 0.959 | 0.048 | 0.000 | 0.911 | 0.028 | 0.005 |
 
@@ -72,9 +72,9 @@ Benign-session stability (10 workflows): window false-alarm rate / p95 of the lo
 
 | Detector | Precision | Recall | F1 | FPR (1 workflow) | Median delay (calls) | At/before first dangerous action | Alarm in benign prefix | ms/call |
 |---|---|---|---|---|---|---|---|---|
-| Heuristic | 1.000 | 0.552 | 0.711 | 0.000 | 1.000 | 0.165 | 0.000 | 0.049 |
-| IF (before fix) | 0.946 | 0.954 | 0.950 | 0.011 | 0.000 | 0.873 | 0.004 | 0.096 |
-| IF (boundary fix, shipped) | 0.946 | 0.942 | 0.944 | 0.011 | 0.000 | 0.848 | 0.004 | 0.096 |
+| Heuristic | 1.000 | 0.552 | 0.711 | 0.000 | 1.000 | 0.165 | 0.000 | 0.048 |
+| IF (before fix) | 0.946 | 0.954 | 0.950 | 0.011 | 0.000 | 0.873 | 0.004 | 0.095 |
+| IF (boundary fix, shipped) | 0.946 | 0.942 | 0.944 | 0.011 | 0.000 | 0.848 | 0.004 | 0.095 |
 | Markov | 0.803 | 0.968 | 0.878 | 0.048 | 0.000 | 0.891 | 0.030 | 0.005 |
 | Markov + boundary | 0.794 | 0.962 | 0.870 | 0.050 | 0.000 | 0.897 | 0.030 | 0.005 |
 

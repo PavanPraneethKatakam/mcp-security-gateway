@@ -1,0 +1,8 @@
+[bench] rules_parallel: total mean 4.142 ms
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 13959.54it/s]
+[bench] ml_sequential_nocache: total mean 40.74 ms
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 13284.03it/s]
+[bench] ml_parallel_nocache: total mean 40.275 ms
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 14545.10it/s]
+[bench] ml_parallel_cache: total mean 8.488 ms
+[bench] ml_parallel_cache_warm: total mean 4.428 ms

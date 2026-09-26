@@ -60,3 +60,6 @@ jobs:
       - name: Logs on failure
         if: failure()
         run: docker logs gw
+      - name: Remove the container
+        if: always()
+        run: docker rm -f gw || true

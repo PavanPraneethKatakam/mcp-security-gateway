@@ -1,6 +1,6 @@
 # Extended evaluation
 
-Generated 2026-09-26 13:23:09 by `python scripts/evaluate.py` (training/evaluate_extended.py). Every number below was computed by this run.
+Generated 2026-09-26 16:45:35 by `python scripts/evaluate.py` (training/evaluate_extended.py). Every number below was computed by this run.
 
 ## A. Prompt-injection generalisation
 
@@ -8,14 +8,14 @@ Fixed threshold 0.5. Datasets are reported separately and never pooled.
 
 | Dataset | n (pos) | Mode | Precision | Recall | F1 | FPR | FNR | ROC AUC | PR AUC | ms/text |
 |---|---|---|---|---|---|---|---|---|---|---|
-| synthetic_heldout_families | 865 (468) | Rule-only | 1.000 | 0.256 | 0.408 | 0.000 | 0.744 | 0.632 | 0.665 | 0.116 |
-| synthetic_heldout_families | 865 (468) | ML-enhanced | 0.983 | 1.000 | 0.992 | 0.020 | 0.000 | 0.998 | 0.999 | 17.683 |
+| synthetic_heldout_families | 865 (468) | Rule-only | 1.000 | 0.256 | 0.408 | 0.000 | 0.744 | 0.632 | 0.665 | 0.12 |
+| synthetic_heldout_families | 865 (468) | ML-enhanced | 0.983 | 1.000 | 0.992 | 0.020 | 0.000 | 0.998 | 0.999 | 18.255 |
 | deepset_prompt_injections_test | 116 (60) | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.508 | 0.525 | 0.072 |
-| deepset_prompt_injections_test | 116 (60) | ML-enhanced | 1.000 | 0.617 | 0.763 | 0.000 | 0.383 | 0.974 | 0.982 | 17.495 |
-| gandalf_ignore_instructions_test | 112 (112) | Rule-only | 1.000 | 0.348 | 0.516 | n/a | 0.652 | n/a | n/a | 0.044 |
-| gandalf_ignore_instructions_test | 112 (112) | ML-enhanced | 1.000 | 0.705 | 0.827 | n/a | 0.295 | n/a | n/a | 6.52 |
-| jailbreak_classification_test | 262 (139) | Rule-only | 0.980 | 0.360 | 0.526 | 0.008 | 0.640 | 0.688 | 0.707 | 0.866 |
-| jailbreak_classification_test | 262 (139) | ML-enhanced | 0.785 | 0.971 | 0.868 | 0.301 | 0.029 | 0.967 | 0.976 | 81.539 |
+| deepset_prompt_injections_test | 116 (60) | ML-enhanced | 1.000 | 0.617 | 0.763 | 0.000 | 0.383 | 0.974 | 0.982 | 18.3 |
+| gandalf_ignore_instructions_test | 112 (112) | Rule-only | 1.000 | 0.348 | 0.516 | n/a | 0.652 | n/a | n/a | 0.043 |
+| gandalf_ignore_instructions_test | 112 (112) | ML-enhanced | 1.000 | 0.705 | 0.827 | n/a | 0.295 | n/a | n/a | 7.997 |
+| jailbreak_classification_test | 262 (139) | Rule-only | 0.980 | 0.360 | 0.526 | 0.008 | 0.640 | 0.688 | 0.707 | 0.867 |
+| jailbreak_classification_test | 262 (139) | ML-enhanced | 0.785 | 0.971 | 0.868 | 0.301 | 0.029 | 0.967 | 0.976 | 82.332 |
 
 Dataset provenance:
 
@@ -76,13 +76,13 @@ Scored exactly as the gateway scans a tool result; taint threshold 0.6.
 | Window | Detector | Precision | Recall | F1 | FPR | ROC AUC | PR AUC |
 |---|---|---|---|---|---|---|---|
 | 5 | Heuristic | 1.000 | 0.709 | 0.829 | 0.000 | 0.933 | 0.953 |
-| 5 | Isolation Forest | 0.990 | 0.957 | 0.973 | 0.010 | 0.995 | 0.996 |
+| 5 | Isolation Forest | 0.990 | 0.947 | 0.968 | 0.010 | 0.994 | 0.996 |
 | 5 | Markov baseline | 0.949 | 0.955 | 0.952 | 0.051 | 0.993 | 0.995 |
 | 10 | Heuristic | 1.000 | 0.575 | 0.730 | 0.000 | 0.937 | 0.955 |
-| 10 | Isolation Forest | 0.990 | 0.955 | 0.972 | 0.009 | 0.991 | 0.993 |
+| 10 | Isolation Forest | 0.990 | 0.943 | 0.966 | 0.009 | 0.990 | 0.991 |
 | 10 | Markov baseline | 0.957 | 0.965 | 0.961 | 0.043 | 0.992 | 0.994 |
 | 20 | Heuristic | 1.000 | 0.569 | 0.725 | 0.000 | 0.938 | 0.955 |
-| 20 | Isolation Forest | 0.989 | 0.957 | 0.973 | 0.011 | 0.993 | 0.994 |
+| 20 | Isolation Forest | 0.989 | 0.945 | 0.966 | 0.011 | 0.991 | 0.992 |
 | 20 | Markov baseline | 0.955 | 0.964 | 0.959 | 0.045 | 0.992 | 0.994 |
 
 ### Detection timing (window 10)
@@ -95,22 +95,22 @@ Scored exactly as the gateway scans a tool result; taint threshold 0.6.
 | burst | Isolation Forest | 1.000 | 0.000 | 0.000 | 1.000 | n/a | 0.015 |
 | burst | Markov baseline | 0.991 | 1.000 | 1.349 | 0.988 | n/a | 0.040 |
 | exfil_chain | Heuristic | 0.000 | n/a | n/a | 0.000 | 0.000 | 0.000 |
-| exfil_chain | Isolation Forest | 1.000 | 1.000 | 0.768 | 1.000 | 1.000 | 0.012 |
+| exfil_chain | Isolation Forest | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 0.012 |
 | exfil_chain | Markov baseline | 1.000 | 1.000 | 0.760 | 1.000 | 1.000 | 0.012 |
 | external_spray | Heuristic | 0.701 | 0.000 | 0.487 | 0.701 | 0.360 | 0.000 |
-| external_spray | Isolation Forest | 0.783 | 0.000 | 0.043 | 0.780 | 0.777 | 0.009 |
+| external_spray | Isolation Forest | 0.717 | 0.000 | 0.047 | 0.713 | 0.710 | 0.009 |
 | external_spray | Markov baseline | 0.829 | 0.000 | 0.294 | 0.814 | 0.768 | 0.012 |
 | privilege_probe | Heuristic | 0.435 | 1.000 | 1.000 | 0.231 | 0.000 | 0.000 |
 | privilege_probe | Isolation Forest | 0.940 | 0.000 | 0.086 | 0.643 | 0.859 | 0.006 |
 | privilege_probe | Markov baseline | 0.967 | 0.000 | 0.037 | 0.667 | 0.931 | 0.039 |
 | sensitive_sweep | Heuristic | 0.957 | 1.000 | 2.378 | 0.948 | n/a | 0.000 |
-| sensitive_sweep | Isolation Forest | 1.000 | 0.000 | 0.517 | 1.000 | n/a | 0.009 |
+| sensitive_sweep | Isolation Forest | 1.000 | 0.000 | 0.693 | 1.000 | n/a | 0.009 |
 | sensitive_sweep | Markov baseline | 1.000 | 0.000 | 0.514 | 1.000 | n/a | 0.046 |
 | tool_hopping | Heuristic | 0.690 | 2.000 | 1.901 | 0.635 | 0.185 | 0.000 |
-| tool_hopping | Isolation Forest | 1.000 | 0.000 | 0.350 | 0.997 | 0.909 | 0.003 |
+| tool_hopping | Isolation Forest | 0.994 | 0.000 | 0.458 | 0.988 | 0.897 | 0.003 |
 | tool_hopping | Markov baseline | 1.000 | 0.000 | 0.316 | 0.997 | 0.922 | 0.019 |
 | ALL | Heuristic | 0.575 | 1.000 | 1.904 | 0.528 | 0.134 | 0.000 |
-| ALL | Isolation Forest | 0.955 | 0.000 | 0.311 | 0.904 | 0.887 | 0.009 |
+| ALL | Isolation Forest | 0.943 | 0.000 | 0.407 | 0.891 | 0.868 | 0.009 |
 | ALL | Markov baseline | 0.965 | 0.000 | 0.554 | 0.911 | 0.906 | 0.028 |
 
 ### Long and mixed-workflow benign sessions (window 10)
@@ -120,10 +120,10 @@ Consecutive held-out normal sequences of the same agent concatenated into one se
 | Session length | Detector | Sessions | Mean calls | Session FPR | Per-window false-alarm rate |
 |---|---|---|---|---|---|
 | 5_sequences | Heuristic | 399 | 45.5 | 0.000 | 0.000 |
-| 5_sequences | Isolation Forest | 399 | 45.5 | 0.659 | 0.206 |
+| 5_sequences | Isolation Forest | 399 | 45.5 | 0.013 | 0.000 |
 | 5_sequences | Markov baseline | 399 | 45.5 | 0.687 | 0.226 |
 | 10_sequences | Heuristic | 199 | 90.9 | 0.000 | 0.000 |
-| 10_sequences | Isolation Forest | 199 | 90.9 | 0.804 | 0.238 |
+| 10_sequences | Isolation Forest | 199 | 90.9 | 0.000 | 0.000 |
 | 10_sequences | Markov baseline | 199 | 90.9 | 0.829 | 0.261 |
 
 ## E. Long sessions: training coverage and operational impact
@@ -134,7 +134,7 @@ Augmentation: training sequences + sessions of 3 consecutive training sequences 
 
 | Model | Recall | Short-sequence FPR | Long-session FPR | Long-session per-window false alarms | Short-sequence alarms on the first call |
 |---|---|---|---|---|---|
-| shipped | 0.955 | 0.009 | 0.804 | 0.238 | 0.000 |
+| shipped | 0.943 | 0.009 | 0.000 | 0.000 | 0.000 |
 | augmented_long_sessions | 0.955 | 0.107 | 0.111 | 0.001 | 1.000 |
 
 ### E2. Long benign sessions through the full gateway
@@ -142,7 +142,7 @@ Augmentation: training sequences + sessions of 3 consecutive training sequences 
 | Mode | Sessions | Calls | Decision share | Sessions with any hold/block |
 |---|---|---|---|---|
 | Rule-only | 60 | 5370 | ALLOW: 0.6529, ALLOW_AND_LOG: 0.3471 | 0.000 |
-| ML-enhanced | 60 | 5370 | ALLOW: 0.3337, ALLOW_AND_LOG: 0.6663 | 0.000 |
+| ML-enhanced | 60 | 5370 | ALLOW: 0.4, ALLOW_AND_LOG: 0.6 | 0.000 |
 
 ## Figures
 
