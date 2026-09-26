@@ -42,6 +42,11 @@ _PERMISSION_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9-]{1,63}\.)+[a-z0-9-]{1,63}$")
 
 
+def _dedupe(items: list[str]) -> list[str]:
+    """Remove duplicates but keep the author's order (seeded data generation depends on it)."""
+    return list(dict.fromkeys(items))
+
+
 class PolicyError(ValueError):
     """Raised when the security policy is malformed or unsafe. The gateway must not start."""
 
@@ -190,7 +195,7 @@ class ExternalSpec(_Strict):
             if not _DOMAIN_RE.match(n):
                 raise ValueError(f"invalid allowlist domain {d!r}")
             out.append(n)
-        return sorted(set(out))
+        return _dedupe(out)
 
     @field_validator("suspicious_tlds")
     @classmethod
@@ -202,12 +207,12 @@ class ExternalSpec(_Strict):
             if not re.match(r"^\.[a-z0-9-]{1,63}$", n):
                 raise ValueError(f"invalid suspicious TLD {t!r}")
             out.append(n)
-        return sorted(set(out))
+        return _dedupe(out)
 
     @field_validator("suspicious_keywords")
     @classmethod
     def _keywords(cls, v: list[str]) -> list[str]:
-        out = sorted({str(k).strip().lower() for k in v if str(k).strip()})
+        out = _dedupe([str(k).strip().lower() for k in v if str(k).strip()])
         if not out:
             raise ValueError("suspicious_keywords must not be empty")
         return out

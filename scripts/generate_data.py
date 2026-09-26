@@ -364,6 +364,7 @@ def generate_anomalous_sequence(rng: random.Random, policy: Any) -> dict[str, An
         "label": 1,
         "attack_type": "anomalous_behavior",
         "pattern": pattern,
+        "attack_start": len(prefix),   # index of the first anomalous call (after the normal prefix)
         "calls": calls,
     }
 
@@ -799,7 +800,8 @@ def main(argv: list[str] | None = None) -> dict:
     for fp in file_paths:
         if fp.exists():
             sha = hashlib.sha256(fp.read_bytes()).hexdigest()
-            generated_files.append({"path": str(fp.relative_to(ROOT)), "sha256": sha})
+            generated_files.append({"path": str(fp.relative_to(ROOT)) if fp.is_relative_to(ROOT) else str(fp),
+                                "sha256": sha})
 
     manifest = {
         "seed": seed,
