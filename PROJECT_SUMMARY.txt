@@ -1,20 +1,25 @@
-CURRENT STATUS (updated 2026-09-26, round 3)
-============================================
+CURRENT STATUS (updated 2026-09-26, after cloud deployment and live AI demo)
+============================================================================
 
-  State: security-hardened research prototype; all work committed to git.
-  Tests: pytest -q -> 440 passed, 3 xfailed (xfails = documented detection limitations).
-         Fresh clone (no model weights): 413 passed, 30 skipped. Docker image: 423 passed, 17 skipped.
-  Demo:  python scripts/demo.py -> 7/7 scenarios behaved as expected.
-  UI:    web console verified locally, in Docker and through the HTTPS production proxy;
+  State: security-hardened research prototype; all work committed and pushed.
+  Repo:  github.com/PavanPraneethKatakam/mcp-security-gateway (private), branch master.
+  Tests: pytest -q -> 441 passed, 3 xfailed (xfails = documented detection limitations).
+         Fresh clone (no model weights): 414 passed, 30 skipped. Docker image: 423 passed, 17 skipped.
+  CI:    GitHub Actions passes on every push (test job: 414 passed, 30 skipped; docker job:
+         build + health check + BLOCK smoke test).
+  Demo:  python scripts/demo.py -> 7/7 scripted scenarios behaved as expected.
+         python scripts/live_demo.py -> a real LLM (deepseek-flash) chooses the tool calls;
+         the gateway blocked shell use and uploads, held customer exports for approval.
+  UI:    web console verified locally, in Docker, behind the HTTPS proxy and on Azure;
          dashboard/web/index.html unchanged since the baseline commit (frozen).
-  Docker: built and tested (Docker Engine 29 on Colima): redis + gateway + streamlit.
-  Production-style stack: Caddy TLS proxy (console login / API keys), production mode, Redis with
-         password -> python deploy/production/verify.py: 33/33 checks passed.
-  Cloud: deployed on Azure for Students (1 VM): https://console.52.162.234.78.sslip.io/ui/ and
-         https://api.52.162.234.78.sslip.io — Let's Encrypt TLS; 34/34 public checks passed.
-  CI:    GitHub Actions (private repo PavanPraneethKatakam/mcp-security-gateway): both jobs
-         passed on GitHub-hosted runners (test: 413 passed, 30 skipped; docker: passed);
-         also validated locally with act.
+  Cloud: Azure for Students, 1 VM (northcentralus, B2als_v2):
+           console https://console.52.162.234.78.sslip.io/ui/  (login: operator)
+           API     https://api.52.162.234.78.sslip.io            (bearer keys)
+         Let's Encrypt TLS, production mode, Redis; 34/34 public checks passed, also after a
+         stop/start. Credentials: ~/.mcp-gateway-azure-credentials.txt (owner's Mac only).
+         The VM is currently DEALLOCATED (stopped). Start: az vm start -g mcp-gw-rg -n mcp-gateway-vm
+         Stop: az vm deallocate -g mcp-gw-rg -n mcp-gateway-vm (~$40/month running, ~$14 stopped).
+  Docker: built and tested locally (Colima) and on the Azure VM.
   Redis: RedisStateStore implemented; 15 integration tests against a real redis-server.
   All results: reports/final_report.md (generated).
 
@@ -24,13 +29,19 @@ CURRENT STATUS (updated 2026-09-26, round 3)
     2. Security hardening (2026-09-25/26): approvals, authn/authz, rate limits, policy
        validation, shared state, audit chain, adversarial tests, latency, CI config.
     3. PromptBench + HarmBench integration (2026-09-26).
-    4. Round 3 (2026-09-26): long-session anomaly false positives fixed, Redis backend,
-       Docker built and tested, production-style HTTPS deployment, CI validated with act,
-       more security tests, error analysis, final report.
+    4. Round 3 (2026-09-26): long-session anomaly fix, Redis, Docker tested, production-style
+       HTTPS stack, CI with act, more security tests, error analysis, final report.
+    5. Deployment (2026-09-26): GitHub repo + CI on hosted runners; public Azure deployment
+       with real certificates; auto-restart after VM stop/start.
+    6. Live AI demo (2026-09-26): real LLM agent through the gateway (in-process, local
+       server or Azure); found and fixed a client bug (str(dict) forwarded as tool output).
   Details: section 13 (work log) and section 7b (current results).
 
-  Still open: real infrastructure (public certificates, SSO,
-  secret rotation); the audit chain is per host and unkeyed; not production-ready.
+  Still open: SSO (console uses one shared operator login), secret rotation, backups and
+  monitoring; the audit chain is per host and unkeyed; paraphrased injections and benign
+  security prose are still misclassified; not production-ready.
+  Note: the Azure credentials were pasted into an AI chat transcript on 2026-09-26; the owner
+  chose not to rotate them.
 
   Sections 1-12 below describe the system as first built; where they conflict with the
   hardened system (no authentication, in-memory approvals, 129 tests, ~85 ms ML latency),
@@ -964,6 +975,27 @@ Round 3 (2026-09-26)
   - Workflow: DeepSeek flash drafted the round-3 security tests and the Redis tests; review
     then tightened one test (it would have passed before the fix) and fixed
     output formatting.
+
+
+Deployment and live AI demo (2026-09-26)
+----------------------------------------
+
+  - Pushed to a private GitHub repository; CI passed on GitHub-hosted runners (x86-64).
+  - Azure for Students: allowed regions are limited (mexicocentral, belgiumcentral,
+    denmarkeast, northcentralus, norwayeast); Standard_B2s had no capacity, so
+    Standard_B2als_v2 (2 vCPU, 4 GB) + 2 GB swap. SSH only from the owner's IP.
+  - Caddy TLS mode by name (internal | acme); public certificates via Let's Encrypt on
+    <ip>.sslip.io hostnames without registering an e-mail address.
+  - Found only on a real Linux host and fixed: the key-digest secret and the model weights
+    were mode 600, unreadable by the container user (uid 10001) -> the classifier had
+    silently fallen back to rules until fixed.
+  - restart: unless-stopped on every service; stop/start tested (site back 57 s after
+    start, 34/34 checks).
+  - Live AI demo: app/agents/llm_agent.py + scripts/live_demo.py (7 scenarios,
+    --compromised simulation, --api). deepseek-flash refused the obvious attacks itself;
+    the gateway blocked what policy forbids when it acted. Known false positive (benign
+    security prose) reproduced in realistic use. Client fix: forward text values, not
+    str(dict), as prior_tool_output.
 
 14. KNOWN LIMITATIONS AND CAVEATS (current)
 ===========================================
