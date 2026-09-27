@@ -23,7 +23,7 @@ python scripts/train.py --model all          # optional: --epochs N --max-length
 python scripts/evaluate.py                   # optional: --limit N for a fast run
 
 # 3. Test suite
-pytest -q                                    # expected: 440 passed, 3 xfailed (models present, redis-server installed)
+pytest -q                                    # expected: 441 passed, 3 xfailed (models present, redis-server installed)
 ```
 
 Then, before the audience arrives:
@@ -367,7 +367,7 @@ It **is**: structural mediation of every tool call, six independent signals, a c
 
 It **isn't** finished. Specifically: **there is no authentication, authorisation, TLS or rate limiting** on the API — you must put that in front before it faces anything real, especially `/approvals/*` and `/admin/reset`. The **approval queue is in-process memory**, so it's single-replica unless you replace `ApprovalManager`. **Approval re-execution doesn't re-run the analyzers.** Client-reported timestamps are trusted by default (`GATEWAY_TRUST_CLIENT_TIMESTAMPS=True`) for reproducible replay. Detection quality is bounded by the data — on an external public benchmark recall is **0.633**. ML mode costs **~90 ms mean / 145 ms p95** against **~5 ms / 10 ms**. And **the Docker files exist but were not tested in this environment** — I won't claim otherwise.
 
-`pytest -q`: **440 passed, 3 xfailed** (known limitations kept visible).
+`pytest -q`: **441 passed, 3 xfailed** (known limitations kept visible).
 
 Everything you need to reproduce this is one command each: `python scripts/generate_data.py --samples 10000 --seed 42`, `python scripts/train.py --model all`, `python scripts/evaluate.py`, `python scripts/demo.py`."
 
@@ -402,7 +402,7 @@ It degrades, it doesn't fall over. `ml` mode **falls back to rules** if the inje
 | Six scores / composites / decisions / latencies / redacted parameters per event | reference demo output (`demo_out.txt`), 7/7 scenarios as expected |
 | Health fields: status, `detection_mode`, tool count, agent ids, detector `info()`; anomaly model path `.../app/models/anomaly_model/isolation_forest.joblib` | `docs/architecture.md` Appendix A; demo output log line |
 | All precision / recall / F1 / FPR / FNR / ROC AUC / latency figures and all figures | `reports/evaluation.md` (generated 2026-09-24 20:19:33 by `python scripts/evaluate.py`) |
-| Test suite **440 passed, 3 xfailed** | `pytest -q` |
+| Test suite **441 passed, 3 xfailed** | `pytest -q` |
 
 **Commands used in this script (all verified to exist):** `python scripts/setup.py [--with-injection]`, `python scripts/generate_data.py --samples 10000 --seed 42`, `python scripts/train.py --model injection|anomaly|all [--epochs --max-length]`, `python scripts/evaluate.py [--limit N]`, `python scripts/demo.py [--scenario NAME] [--api URL] [--agents]`, `uvicorn app.main:app --reload`, `streamlit run dashboard/app.py` (env `GATEWAY_API_URL`), `pytest -q`, `python -m venv .venv && pip install -r requirements.txt` (Python 3.14), `GATEWAY_DETECTION_MODE=ml|rules`, `docker compose up --build` (**files exist, not tested in this environment**).
 
