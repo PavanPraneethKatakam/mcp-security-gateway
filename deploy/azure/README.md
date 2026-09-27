@@ -16,7 +16,7 @@ mode, password-protected Redis), on a public VM with Let's Encrypt certificates.
 python3 deploy/production/make_secrets.py
 IP=$(curl -s https://api.ipify.org)
 docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml -f deploy/azure/docker-compose.azure.yml \
-    --env-file deploy/production/.env.production up -d --build   # with CONSOLE_SITE, API_SITE, CADDY_TLS exported
+    --env-file deploy/production/.env.production up -d --build   # with CONSOLE_SITE and API_SITE exported
 ```
 
 Cost control: `az vm deallocate -g mcp-gw-rg -n mcp-gateway-vm` stops compute billing (disk and public IP still
