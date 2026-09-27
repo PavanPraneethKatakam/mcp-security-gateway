@@ -19,8 +19,16 @@
 	}
 }
 
+# TLS mode: CADDY_TLS_MODE=internal (default; Caddy's local CA, for testing) or acme (automatic HTTPS with
+# a public certificate for the site hostnames; no e-mail address is registered).
+(tls-internal) {
+	tls internal
+}
+(tls-acme) {
+}
+
 (common) {
-	tls {$CADDY_TLS:internal}   # internal = local CA (testing); an e-mail address = Let's Encrypt (ACME)
+	import tls-{$CADDY_TLS_MODE:internal}
 	request_body {
 		max_size 1MB
 	}

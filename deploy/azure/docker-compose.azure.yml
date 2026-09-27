@@ -5,7 +5,7 @@ services:
     environment:
       CONSOLE_SITE: ${CONSOLE_SITE:?set CONSOLE_SITE, e.g. console.1.2.3.4.sslip.io}
       API_SITE: ${API_SITE:?set API_SITE, e.g. api.1.2.3.4.sslip.io}
-      CADDY_TLS: ${CADDY_TLS:?set CADDY_TLS to an e-mail address for Let's Encrypt}
+      CADDY_TLS_MODE: acme              # public certificates (Let's Encrypt / ZeroSSL via Caddy automatic HTTPS)
     ports: !override
       - "80:80"          # ACME HTTP-01 challenge and redirect to HTTPS
       - "443:443"
