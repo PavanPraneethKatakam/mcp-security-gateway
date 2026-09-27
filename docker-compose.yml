@@ -4,6 +4,7 @@
 # GATEWAY_ENV=production, API keys, GATEWAY_APPROVAL_SECRET and put an authenticating proxy in front.
 services:
   redis:
+    restart: unless-stopped             # come back after a host/VM restart
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--save", ""]
     volumes:
@@ -16,6 +17,7 @@ services:
     # no published port: only the gateway reaches Redis, on the compose network
 
   gateway:
+    restart: unless-stopped             # come back after a host/VM restart
     build: .
     depends_on:
       redis:
@@ -49,6 +51,7 @@ services:
       retries: 12
 
   dashboard:
+    restart: unless-stopped             # come back after a host/VM restart
     image: mcp-security-gateway
     depends_on:
       gateway:
