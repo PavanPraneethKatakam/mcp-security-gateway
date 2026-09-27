@@ -193,7 +193,7 @@
       "ok": true
     },
     {
-      "check": "credential values in container logs (288 lines scanned)",
+      "check": "credential values in container logs (187 lines scanned)",
       "expected": 0,
       "status": 0,
       "ok": true
@@ -207,5 +207,5 @@
   ],
   "passed": 34,
   "total": 34,
-  "generated_at": 1790467702.0695593
+  "generated_at": 1790468928.6778283
 }

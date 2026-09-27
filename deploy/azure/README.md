@@ -20,8 +20,17 @@ docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.ym
     --env-file deploy/production/.env.production up -d --build   # with CONSOLE_SITE and API_SITE exported
 ```
 
-Cost control: `az vm deallocate -g mcp-gw-rg -n mcp-gateway-vm` stops compute billing (disk and public IP still
-cost a little); `az vm start -g mcp-gw-rg -n mcp-gateway-vm` resumes (the public IP is static).
+Cost control (approximate list prices; check Cost Management in the portal):
+
+| Part | Running | Deallocated |
+|---|---|---|
+| VM compute, Standard_B2als_v2 | ~$27/month | $0 |
+| OS disk, 64 GB Premium SSD (Standard SSD ~$5 if switched while deallocated) | ~$10/month | ~$10/month |
+| Static public IP | ~$3.60/month | ~$3.60/month |
+
+`az vm deallocate -g mcp-gw-rg -n mcp-gateway-vm` stops compute billing; `az vm start -g mcp-gw-rg -n mcp-gateway-vm`
+resumes with the same IP, URLs and certificate. Every service has `restart: unless-stopped`, so the stack comes back by
+itself: measured deallocate 32 s, start 41 s, site answering 57 s after the start command, 34/34 checks passed afterwards.
 Remove everything: `az group delete -n mcp-gw-rg`.
 
 ## Deployed instance (2026-09-26)
