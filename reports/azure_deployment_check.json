@@ -1,0 +1,211 @@
+{
+  "checks": [
+    {
+      "check": "console: no login /ui/",
+      "expected": 401,
+      "status": 401,
+      "ok": true
+    },
+    {
+      "check": "console: wrong password /ui/",
+      "expected": 401,
+      "status": 401,
+      "ok": true
+    },
+    {
+      "check": "console: login /ui/",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "console: login GET /events",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "console: login POST /evaluate",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "console: login POST /admin/reset",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "console: login POST /train/anomaly",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "console: login run scenario",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api: no key GET /events",
+      "expected": 401,
+      "status": 401,
+      "ok": true
+    },
+    {
+      "check": "api: invalid key GET /events",
+      "expected": 401,
+      "status": 401,
+      "ok": true
+    },
+    {
+      "check": "api: viewer GET /events",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api: viewer POST /tool-call",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: agent key as its own agent",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api: agent key as another agent",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: agent key approving",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: viewer POST /admin/reset",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: admin POST /admin/reset",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api listener: /ui/ not served",
+      "expected": 404,
+      "status": 404,
+      "ok": true
+    },
+    {
+      "check": "public TLS certificate verified by the client",
+      "expected": true,
+      "status": true,
+      "ok": true
+    },
+    {
+      "check": "api: public /healthz",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api: 2 MB body rejected",
+      "expected": 413,
+      "status": 413,
+      "ok": true
+    },
+    {
+      "check": "api: suspicious webhook held for approval",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "console: approve held request",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "approved request executed once, attributed to the console operator",
+      "expected": "APPROVED/True/console-operator",
+      "status": "APPROVED/True/console-operator",
+      "ok": true
+    },
+    {
+      "check": "console: replayed approval",
+      "expected": 409,
+      "status": 409,
+      "ok": true
+    },
+    {
+      "check": "audit hash chains verify",
+      "expected": true,
+      "status": true,
+      "ok": true
+    },
+    {
+      "check": "console header strict-transport-security",
+      "expected": "present",
+      "status": "present",
+      "ok": true
+    },
+    {
+      "check": "console header content-security-policy",
+      "expected": "present",
+      "status": "present",
+      "ok": true
+    },
+    {
+      "check": "console header x-content-type-options",
+      "expected": "present",
+      "status": "present",
+      "ok": true
+    },
+    {
+      "check": "console header x-frame-options",
+      "expected": "present",
+      "status": "present",
+      "ok": true
+    },
+    {
+      "check": "console header referrer-policy",
+      "expected": "present",
+      "status": "present",
+      "ok": true
+    },
+    {
+      "check": "gateway: production mode, redis state, both models loaded",
+      "expected": "production/redis/True/True",
+      "status": "production/redis/True/True",
+      "ok": true
+    },
+    {
+      "check": "credential values in container logs (288 lines scanned)",
+      "expected": 0,
+      "status": 0,
+      "ok": true
+    },
+    {
+      "check": "Authorization header in container logs",
+      "expected": 0,
+      "status": 0,
+      "ok": true
+    }
+  ],
+  "passed": 34,
+  "total": 34,
+  "generated_at": 1790467702.0695593
+}
