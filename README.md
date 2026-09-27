@@ -1,6 +1,6 @@
 # Adaptive MCP Security Gateway for AI Agents
 
-**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment; not validated on real infrastructure or real agent traffic. Summary of all results: [`reports/final_report.md`](reports/final_report.md).
+**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment; deployed on one public Azure VM (HTTPS, console login, API keys; 34/34 public checks passed) but not validated with real agent traffic, SSO or operations. Summary of all results: [`reports/final_report.md`](reports/final_report.md).
 
 Graduate project. The gateway sits between AI agents and sandboxed MCP tools, inspects every tool call, scores it across six independent security dimensions, and decides to allow, log, hold for a human or block — with an auditable explanation for every decision.
 

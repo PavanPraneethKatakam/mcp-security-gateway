@@ -175,3 +175,21 @@ no browser console errors under the CSP.
 
 **Not covered:** a real public hostname/certificate, SSO instead of Basic Auth, secret rotation, backups,
 and multi-host operation of the proxy.
+
+## 7. Public deployment (Azure for Students) — TESTED
+
+One Ubuntu 24.04 VM (northcentralus, Standard_B2als_v2: 2 vCPU, 4 GB + 2 GB swap) runs the production-style stack
+unchanged except for `deploy/azure/docker-compose.azure.yml`: real hostnames (`console.<ip>.sslip.io`,
+`api.<ip>.sslip.io`), ports 80/443, and `CADDY_TLS_MODE=acme` (Caddy automatic HTTPS; no e-mail address registered).
+SSH is allowed only from the owner's IP. Secrets were generated on the VM and never committed.
+
+Result (`reports/azure_deployment_check.md`): **34/34 checks passed from the public internet with normal certificate
+verification** (Let's Encrypt), including login/role/impersonation checks, admin routes refused on the console, body
+limit, held → approved → executed once → replay 409, audit verification, security headers, both models loaded,
+and no credential in the container logs. The console was loaded in headless Chromium with strict TLS: no errors.
+
+Issues found only on a real Linux host (fixed): the key-digest file and the model weights were mode 600 and unreadable
+by the container user (uid 10001) through bind mounts.
+
+Operations and cost: see `deploy/azure/README.md` (`az vm deallocate` / `az vm start`; ≈ $27/month when running, paid
+from the $100 student credit). Still not covered: SSO, secret rotation, backups, monitoring/alerting, multi-VM.

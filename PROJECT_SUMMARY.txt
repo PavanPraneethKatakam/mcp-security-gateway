@@ -10,6 +10,8 @@ CURRENT STATUS (updated 2026-09-26, round 3)
   Docker: built and tested (Docker Engine 29 on Colima): redis + gateway + streamlit.
   Production-style stack: Caddy TLS proxy (console login / API keys), production mode, Redis with
          password -> python deploy/production/verify.py: 33/33 checks passed.
+  Cloud: deployed on Azure for Students (1 VM): https://console.52.162.234.78.sslip.io/ui/ and
+         https://api.52.162.234.78.sslip.io — Let's Encrypt TLS; 34/34 public checks passed.
   CI:    GitHub Actions (private repo PavanPraneethKatakam/mcp-security-gateway): both jobs
          passed on GitHub-hosted runners (test: 413 passed, 30 skipped; docker: passed);
          also validated locally with act.
