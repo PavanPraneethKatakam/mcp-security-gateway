@@ -40,5 +40,5 @@ Target: console `https://console.52.162.234.78.sslip.io`, API `https://api.52.16
 | console header x-frame-options | present | present | yes |
 | console header referrer-policy | present | present | yes |
 | gateway: production mode, redis state, both models loaded | production/redis/True/True | production/redis/True/True | yes |
-| credential values in container logs (288 lines scanned) | 0 | 0 | yes |
+| credential values in container logs (187 lines scanned) | 0 | 0 | yes |
 | Authorization header in container logs | 0 | 0 | yes |

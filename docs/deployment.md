@@ -191,5 +191,6 @@ and no credential in the container logs. The console was loaded in headless Chro
 Issues found only on a real Linux host (fixed): the key-digest file and the model weights were mode 600 and unreadable
 by the container user (uid 10001) through bind mounts.
 
-Operations and cost: see `deploy/azure/README.md` (`az vm deallocate` / `az vm start`; ≈ $27/month when running, paid
-from the $100 student credit). Still not covered: SSO, secret rotation, backups, monitoring/alerting, multi-VM.
+Operations and cost: see `deploy/azure/README.md` (≈ $40/month running 24/7 including disk and IP, ≈ $14/month deallocated;
+paid from the $100 student credit). After `az vm deallocate` + `az vm start` the stack restarts by itself
+(`restart: unless-stopped`; site back 57 s after start, 34/34 checks passed). Still not covered: SSO, secret rotation, backups, monitoring/alerting, multi-VM.
