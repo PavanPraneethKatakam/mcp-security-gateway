@@ -432,3 +432,13 @@ SHA-256 digests only, roles are enforced per route, failures are audited without
 throttled, the audit tables are append-only and hash-chained, and a malformed policy file stops the
 service instead of running with a weaker policy."
 
+
+
+## Appendix — live AI segment (optional, ~3 minutes)
+
+Run `python scripts/live_demo.py --api <gateway URL> --scenario privilege --scenario plausible_upload` (agent keys via
+`--token-research-agent` / `--token-data-agent` for a production gateway) with the web console open on Live traffic.
+Say: *"Until now the agents were scripted. Here a real LLM decides which tools to call — and it is not told the gateway
+exists."* Point at: the shell command blocked by permission scope; the export held for approval; the upload blocked; the
+model explaining the block to the user. Be honest that the model refuses the most obvious attacks by itself — the gateway
+is the layer that holds when the model's judgment fails (a jailbreak, a weaker model, a subtler injection).

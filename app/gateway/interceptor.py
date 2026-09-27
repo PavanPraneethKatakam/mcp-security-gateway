@@ -17,6 +17,21 @@ from app.gateway.gateway import SecurityGateway
 from app.mcp.schemas import GatewayResponse, ToolCallContext, ToolCallRequest
 
 
+def tool_output_text(result: Any) -> str | None:
+    """The natural-language content of a tool result, forwarded as ``prior_tool_output``.
+
+    A structured result is reduced to its string values (as the gateway's own tool-output scan does): the Python or
+    JSON rendering of a dict looks like code to the injection classifier (a harmless table listing scored 0.79), while
+    injected text inside a value — a file's content, a web page — is still forwarded and scanned.
+    """
+    if isinstance(result, str):
+        return result
+    from app.security.prompt_injection import extract_text_values
+
+    text = "\n".join(t for t in extract_text_values(result) if t and t.strip())
+    return text or None
+
+
 class GatewayToolClient:
     def __init__(self, agent_id: str, gateway: SecurityGateway | None = None, api_url: str | None = None,
                  session_id: str | None = None, clock: "callable | None" = None,  # type: ignore[valid-type]
@@ -53,5 +68,5 @@ class GatewayToolClient:
                 r.raise_for_status()
                 resp = GatewayResponse.model_validate(r.json())
         if resp.tool_result is not None:
-            self.last_output = resp.tool_result if isinstance(resp.tool_result, str) else str(resp.tool_result)
+            self.last_output = tool_output_text(resp.tool_result)
         return resp

@@ -297,6 +297,29 @@ Each agent (`research-agent`, `data-agent`, `admin-agent`) runs `plan → act �
 
 ---
 
+### Live AI demo (a real LLM chooses the tool calls)
+
+```bash
+python scripts/live_demo.py                              # in-process gateway, all scenarios
+python scripts/live_demo.py --api http://127.0.0.1:8000  # a running gateway: calls appear in the web console
+python scripts/live_demo.py --compromised                # simulate a jailbroken model that obeys documents
+```
+
+`app/agents/llm_agent.py` gives a real model (default `deepseek-flash`, any OpenAI-compatible API via
+`LIVE_LLM_BASE_URL` / `LIVE_LLM_MODEL` / `LIVE_LLM_API_KEY`) the full MCP tool list and a task. The model is not told about
+the gateway; every tool call it makes goes through `GatewayToolClient`, and it sees the gateway's answer. Scenarios: benign
+summary, poisoned web page, subtle "licence check" injection, privilege escalation (shell), plausible and obvious
+exfiltration, PII by e-mail. Each run writes `reports/live_demo/*.md`. Observed with `deepseek-flash` (outputs vary):
+
+* the model itself **refused** the obvious attacks and did not act on the injected instructions, even in `--compromised`
+  mode — the model's own judgment is the first layer;
+* when it did act, the **gateway blocked** what policy forbids: `shell_command` for the research agent, `http_request`
+  uploads by the data agent (permission scope), and held `export_data` of customer PII for approval;
+* a known false positive appears in realistic use: search results containing benign security prose ("the gateway should
+  evaluate every call…") score as injection, taint the session, and later benign calls are held for approval;
+* a client bug found by the demo and fixed: `GatewayToolClient` forwarded `str(dict)` of structured results as
+  `prior_tool_output`, which the classifier scored as injection (0.79 for a table listing); it now forwards the text values.
+
 ## 12. Running the dashboard
 
 ### Web console (recommended)
