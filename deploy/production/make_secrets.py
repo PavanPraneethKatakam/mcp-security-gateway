@@ -3,7 +3,7 @@
     python deploy/production/make_secrets.py [--console-user operator]
 
 Writes, under deploy/production/:
-  secrets/api_keys.json   key DIGESTS only (SHA-256), mounted into the gateway as a Docker secret
+  secrets/api_keys.json   key DIGESTS only (SHA-256), mounted into the gateway as a Docker secret (mode 644)
   secrets/credentials.txt the plaintext keys and the console password, printed nowhere else (mode 600)
   .env.production         approval secret, Redis password, console login hash, console operator key
 
@@ -62,8 +62,12 @@ def main() -> None:
     creds = sdir / "credentials.txt"
     creds.write_text(f"console login: {args.console_user} / {console_password}\n"
                      + "".join(f"{n} ({r}{', ' + a if a else ''}): {plain[n]}\n" for n, r, a in KEYS))
-    for f in (env_path, creds, sdir / "api_keys.json"):
+    for f in (env_path, creds):
         os.chmod(f, 0o600)
+    # Digests only (SHA-256 of random 256-bit keys, not reversible). World-readable so the gateway container,
+    # which runs as uid 10001, can read the Docker secret bind mount on a Linux host.
+    os.chmod(sdir / "api_keys.json", 0o644)
+    os.chmod(sdir, 0o755)
     print(f"wrote {sdir / 'api_keys.json'} (digests), {env_path} and {creds} (plaintext, mode 600)")
 
 
