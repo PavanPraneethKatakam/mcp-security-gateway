@@ -158,3 +158,4 @@ class GatewayResponse(BaseModel):
     tool_result: Any | None = None
     approval_id: str | None = None
     error: str | None = None
+    output_actions: list[str] = Field(default_factory=list)   # what the output guard changed, e.g. "sanitised:1"
