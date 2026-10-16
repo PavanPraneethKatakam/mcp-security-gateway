@@ -153,9 +153,13 @@ class ArgumentChecker:
         def bad(why: str) -> ArgumentViolation:
             return ArgumentViolation(f"{tool}.url", f"{agent} may not request {_q(url)} with {tool}: {why}")
 
-        if not isinstance(url, str) or any(c.isspace() for c in url) or "\\" in url:
+        # Control characters (CR/LF smuggling) are refused anywhere; whitespace and backslashes only matter where
+        # parsers can disagree about the host, so they are refused in the authority part, not in path or query.
+        if not isinstance(url, str) or any(ord(c) < 32 or ord(c) == 127 for c in url):
             return bad("not a well-formed URL")
         parts = urlsplit(url)
+        if any(c.isspace() or c == "\\" for c in parts.scheme + parts.netloc) or "\\" in url.split("?", 1)[0]:
+            return bad("not a well-formed URL")
         if "@" in parts.netloc:
             return bad("credentials in the URL are not allowed")
         scheme = parts.scheme.lower()
