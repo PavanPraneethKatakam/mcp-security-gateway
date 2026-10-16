@@ -140,6 +140,29 @@ concurrently.
 **LIMITATION** — across processes, the anomaly analysis of two *simultaneous* calls in the same
 session may each see the history before the other's entry (both entries are recorded).
 
+## 8a. Output guard — IMPLEMENTED
+
+`OutputGuard` (`app/gateway/output_guard.py`) runs after a tool executed and before its result is
+returned, on direct calls and on approved calls. Design: `docs/superpowers/specs/2026-10-15-output-guard-design.md`.
+
+- **Injection.** Natural-language strings in the result are split into exact, non-overlapping sentence
+  segments and scored in one batch by the injection detector. Segments ≥ `session.taint_threshold` are
+  replaced by `[gateway: removed instruction-like text]`; a string is withheld when more than
+  `withhold_fraction` of it would be removed, when the result's text exceeds `max_scan_chars`, or when
+  the whole output scores as injection but no segment does.
+- **PII.** Once a session is risky (`pii_redact_when`: tainted, external call executed, output
+  sanitised), results are passed through the DLP redactor. `SessionState.pii_guard` is sticky across
+  all state backends.
+- **Fail closed.** A guard error or timeout withholds every string (`withheld:error`, metric
+  `output_guard_error`).
+- **Audit.** The event gets an `output_guard` annotation with counts, PII types and the SHA-256 of the
+  original result — never the removed text. Responses carry `output_actions`. Metrics:
+  `output_sanitised`, `output_withheld`, `output_pii_redacted`.
+- Decisions and risk scores are unaffected.
+
+**LIMITATION** — the guard inherits the classifier's false positives: benign text that discusses
+injection may have segments removed (visible through the marker).
+
 ## 9. Audit and telemetry — IMPLEMENTED
 
 - `events` (one immutable row per decision), `event_annotations` (append-only facts learned later,
