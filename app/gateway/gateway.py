@@ -24,9 +24,10 @@ from typing import Any, Protocol
 
 from opentelemetry.trace import Status, StatusCode
 
-from app.config import AGENT_ID_PATTERN, TOOL_NAME_PATTERN, Policy, Settings, get_policy
+from app.config import AGENT_ID_PATTERN, TOOL_NAME_PATTERN, Policy, Settings, ToolSpec, get_policy
 from app.gateway.approval import ApprovalError, ApprovalManager
 from app.gateway.decision_engine import executes_immediately
+from app.gateway.output_guard import GuardOutcome, OutputGuard
 from app.gateway.risk_scorer import score_risk
 from app.gateway.state import InMemoryStateStore, StateStore
 from app.gateway.store import EventStore
@@ -133,6 +134,10 @@ class SecurityGateway:
         self.analyzers = analyzers or default_analyzers()
         self._session_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         self.tracer = get_tracer("gateway")
+        self.output_guard = OutputGuard(policy, self._injection_detector(), get_detector())
+        self.output_guard_timeout = float(policy.limits["analyzer_timeout_seconds"])
+        if not policy.output_guard["enabled"]:
+            log.warning("output guard disabled by policy: tool results reach agents unsanitised")
 
     # ------------------------------------------------------------------ helpers
     def _session_key(self, req: ToolCallRequest) -> str:
@@ -203,12 +208,42 @@ class SecurityGateway:
 
     def _scan_tool_output(self, result: Any) -> dict[str, Any] | None:
         """Score the text a tool returned for indirect prompt injection (does not mutate state)."""
-        detector = getattr(self.analyzers.get("prompt_injection"), "detector", None) or get_injection_detector()
-        verdict = detector.score_tool_output(result)
+        verdict = self._injection_detector().score_tool_output(result)
         if verdict is None:
             return None
         return {"score": round(verdict["score"], 4), "method": verdict["method"],
                 "tainted": verdict["score"] >= self.policy.session["taint_threshold"]}
+
+    def _injection_detector(self) -> Any:
+        return getattr(self.analyzers.get("prompt_injection"), "detector", None) or get_injection_detector()
+
+    async def _guard_output(self, result: Any, session: SessionState, tool_spec: ToolSpec | None,
+                            scan: dict[str, Any] | None) -> GuardOutcome:
+        """Apply the output guard in a worker thread. Fail closed: on error or timeout, withhold everything."""
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self.output_guard.apply, result, session, tool_spec,
+                                  scan["score"] if scan else None),
+                timeout=self.output_guard_timeout)
+        except Exception as exc:  # noqa: BLE001 — an unguarded result must never be returned
+            log.error("output guard failed: %s", type(exc).__name__)
+            metrics.record_security("output_guard_error")
+            return self.output_guard.failed(result)
+
+    def _record_output_guard(self, event_id: str, outcome: GuardOutcome) -> None:
+        """Annotate the event with what the guard changed: counts, types and a hash, never the removed text."""
+        if not outcome.actions:
+            return
+        self.store.annotate(event_id, "output_guard", {
+            "reason": outcome.summary(), "actions": list(outcome.actions),
+            "removed_segments": outcome.removed_segments, "withheld_strings": outcome.withheld_strings,
+            "pii_types": list(outcome.pii_types), "original_sha256": outcome.original_sha256})
+        if outcome.removed_segments:
+            metrics.record_security("output_sanitised")
+        if outcome.withheld_strings:
+            metrics.record_security("output_withheld")
+        if outcome.pii_types:
+            metrics.record_security("output_pii_redacted")
 
     def _blocked_response(self, req: ToolCallRequest, error: str) -> GatewayResponse:
         """Record and return a BLOCK for requests that fail validation before analysis."""
@@ -325,6 +360,7 @@ class SecurityGateway:
         tool_result: Any = None
         approval: ApprovalRecord | None = None
         scan: dict[str, Any] | None = None
+        outcome: GuardOutcome | None = None
         reasons = list(explanation.reasons)
         if executes_immediately(decision):
             tool_result, event.tool_error = await self._execute(req)
@@ -334,6 +370,8 @@ class SecurityGateway:
                 if scan and scan["tainted"]:
                     reasons.append(f"Tool output contains possible prompt injection ({scan['score']:.2f}); "
                                    "session tainted — later calls will be scrutinised")
+                outcome = await self._guard_output(tool_result, session, ctx.tool_spec, scan)
+                tool_result = outcome.result
         elif decision == Decision.HUMAN_APPROVAL_REQUIRED:
             approval = self.approvals.create(
                 event_id=event.event_id, request=req, redacted_params=redacted,
@@ -363,11 +401,16 @@ class SecurityGateway:
             state.injection_taint *= sess["taint_decay"]
             if inj >= sess["taint_threshold"]:
                 state.injection_taint = max(state.injection_taint, inj * sess["taint_decay"])
+            if outcome is not None and outcome.pii_guard:
+                state.pii_guard = True
 
         self.state.update_session(key, update)
 
         event.latency_ms = round((time.perf_counter() - t0) * 1000, 3)
         self.store.add(event)
+        if outcome is not None and outcome.actions:
+            self._record_output_guard(event.event_id, outcome)
+            reasons.append(outcome.summary())
         analyzer_latency = {d: s.latency_ms for d, s in scores.items()}
         model_latency = scores["prompt_injection"].latency_ms + scores["behavioral_anomaly"].latency_ms
         metrics.record_call(req.agent_id, req.tool, decision.value, explanation.final_score,
@@ -393,7 +436,7 @@ class SecurityGateway:
             decision=decision, risk_score=explanation.final_score, event_id=event.event_id,
             request_id=event.request_id, reasons=reasons, scores=event.scores,
             tool_result=tool_result, approval_id=approval.approval_id if approval else None,
-            error=event.tool_error,
+            error=event.tool_error, output_actions=list(outcome.actions) if outcome else [],
         )
 
     async def _execute(self, req: ToolCallRequest) -> tuple[Any, str | None]:
@@ -512,10 +555,22 @@ class SecurityGateway:
         assert raw is not None   # guaranteed by _revalidate
         result, err = await self._execute(raw)
         scan = self._scan_tool_output(result) if err is None else None
-        if scan and scan["tainted"]:
-            # Approved output is untrusted too: taint the originating session.
-            self.state.update_session(self._session_key(raw), lambda s: setattr(
-                s, "injection_taint", max(s.injection_taint, scan["score"])))
+        outcome: GuardOutcome | None = None
+        if err is None:
+            key = self._session_key(raw)
+            outcome = await self._guard_output(result, self.state.get_session(key),
+                                               self.policy.tools.get(raw.tool), scan)
+            result = outcome.result
+
+            def mark(s: SessionState) -> None:
+                # Approved output is untrusted too: taint and guard the originating session.
+                if scan and scan["tainted"]:
+                    s.injection_taint = max(s.injection_taint, scan["score"])
+                if outcome.pii_guard:
+                    s.pii_guard = True
+
+            if (scan and scan["tainted"]) or outcome.pii_guard:
+                self.state.update_session(key, mark)
         self.approvals.record_result(approval_id, executed=err is None, tool_result=result, tool_error=err)
         self.store.audit("approval_approved", principal=reviewer, event_id=rec.event_id, approval_id=approval_id,
                          tool=rec.tool, agent_id=rec.agent_id, executed=err is None,
@@ -528,6 +583,8 @@ class SecurityGateway:
             self.store.annotate(rec.event_id, "output_taint", {
                 "reason": f"Approved tool output contains possible prompt injection ({scan['score']:.2f}); "
                           "session tainted"})
+        if outcome is not None:
+            self._record_output_guard(rec.event_id, outcome)
         audit_logger.warning("approval resolved", extra={"event": {
             "approval_id": approval_id, "status": "APPROVED", "reviewer": reviewer, "executed": err is None}})
         return self.state.get_approval(approval_id) or rec
