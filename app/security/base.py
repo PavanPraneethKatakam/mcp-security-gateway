@@ -21,6 +21,7 @@ class SessionState:
 
     history: list[HistoryEntry] = field(default_factory=list)
     injection_taint: float = 0.0     # decayed injection signal from earlier tool outputs
+    pii_guard: bool = False          # sticky: once a session is risky, PII in tool results stays redacted
 
 
 @dataclass
