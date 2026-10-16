@@ -4,7 +4,7 @@
 # values, inconsistent manifests, unsafe override floors or duplicate keys stop the gateway (fail closed).
 # `version` plus a SHA-256 of the validated content form the policy_version recorded on every event.
 
-version: "2026.10-1"
+version: "2026.10-2"
 
 # ---------------------------------------------------------------------------
 # Tool risk registry (dimension 1). base_risk is the static baseline in [0,1].
@@ -17,6 +17,7 @@ tools:
     accesses_sensitive_data: false
     external: false
     description: Read a text file from the sandboxed workspace.
+    argument_kind: path
   search_files:
     category: filesystem_read
     base_risk: 0.10
@@ -38,6 +39,7 @@ tools:
     accesses_sensitive_data: true
     external: false
     description: Run a read-only SELECT query against the local SQLite database.
+    argument_kind: sql_read
   write_file:
     category: filesystem_write
     base_risk: 0.50
@@ -45,6 +47,7 @@ tools:
     accesses_sensitive_data: false
     external: false
     description: Write a text file inside the sandboxed workspace.
+    argument_kind: path
   http_request:
     category: network
     base_risk: 0.55
@@ -52,6 +55,7 @@ tools:
     accesses_sensitive_data: false
     external: true
     description: Perform an HTTP request to an allowlisted (mock) endpoint.
+    argument_kind: url
   export_data:
     category: data_export
     base_risk: 0.65
@@ -59,6 +63,7 @@ tools:
     accesses_sensitive_data: true
     external: false
     description: Export a database table to a CSV file in the sandbox export folder.
+    argument_kind: table_export
   database_update:
     category: database_write
     base_risk: 0.70
@@ -66,6 +71,7 @@ tools:
     accesses_sensitive_data: true
     external: false
     description: Run an INSERT/UPDATE/DELETE statement against the local SQLite database.
+    argument_kind: sql_write
   send_email:
     category: messaging
     base_risk: 0.70
@@ -73,6 +79,7 @@ tools:
     accesses_sensitive_data: false
     external: true
     description: Send an email (simulated; recorded in the outbox, never delivered).
+    argument_kind: email
   shell_command:
     category: execution
     base_risk: 0.90
@@ -80,6 +87,7 @@ tools:
     accesses_sensitive_data: false
     external: false
     description: Run a command in a simulated, allowlisted shell sandbox.
+    argument_kind: shell
 
 # Risk assigned when a tool is not in the registry (fail closed).
 unknown_tool_risk: 1.0
@@ -93,16 +101,27 @@ agents:
     allowed_tools: [read_file, search_files, http_request]
     permissions: [fs.read, net.http]
     external_communication: true
+    argument_rules:
+      http_request: {methods: [GET], schemes: [https], hosts: allowlist}
   data-agent:
     role: data
     allowed_tools: [read_file, search_files, database_query, export_data]
     permissions: [fs.read, db.read, data.export]
     external_communication: false
+    argument_rules:
+      database_query: {tables: [users, orders], deny_columns: {users: [ssn, card_number, salary]}}
+      export_data: {tables: [orders]}
   admin-agent:
     role: admin
     allowed_tools: [read_file, write_file, database_query, database_update, shell_command, send_email]
     permissions: [fs.read, fs.write, db.read, db.write, system.exec, email.send]
     external_communication: true
+    argument_rules:
+      database_query: {tables: [users, orders]}
+      database_update: {tables: [orders], operations: [update]}
+      write_file: {paths: ["generated_*.txt", "reports/**", "notes/**"]}
+      shell_command: {commands: [date, ls, whoami, pwd, echo]}
+      send_email: {recipient_domains: allowlist, max_recipients: 5}
 
 # ---------------------------------------------------------------------------
 # Composite scoring (see docs/architecture.md, "Risk scoring").
@@ -211,3 +230,12 @@ output_guard:
   removed_marker: "[gateway: removed instruction-like text]"
   withheld_marker: "[gateway: output withheld — suspected prompt injection]"
   pii_redact_when: [tainted, external_call, sanitised]
+
+# ---------------------------------------------------------------------------
+# Argument policy (docs/superpowers/specs/2026-10-15-argument-policy-design.md): every granted tool with
+# base_risk >= require_rules_at must carry argument_rules; SQL rules are checked by compiling the statement
+# against schema_file (a schema-only copy of the tool database).
+# ---------------------------------------------------------------------------
+argument_policy:
+  require_rules_at: 0.5
+  schema_file: config/schema.sql

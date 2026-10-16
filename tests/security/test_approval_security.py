@@ -220,6 +220,7 @@ async def test_tool_removed_from_manifest_blocks_approval(counted):
     data["agents"]["research-agent"]["allowed_tools"] = ["read_file", "search_files"]
     data["agents"]["research-agent"]["permissions"] = ["fs.read"]
     data["agents"]["research-agent"]["external_communication"] = False
+    data["agents"]["research-agent"]["argument_rules"] = {}   # rules may only name granted tools
     data["approvals"]["on_policy_change"] = "revalidate"
     counted.policy = Policy.from_mapping(data)
     with pytest.raises(ApprovalError) as exc:

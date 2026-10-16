@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -152,6 +153,7 @@ class ToolSpec(BaseModel):
     accesses_sensitive_data: bool = False
     external: bool = False
     description: str = Field(default="", max_length=2000)
+    argument_kind: Literal["sql_read", "sql_write", "path", "url", "email", "shell", "table_export"] | None = None
 
     @field_validator("required_permissions")
     @classmethod
@@ -172,6 +174,7 @@ class AgentManifest(BaseModel):
     allowed_tools: list[str] = Field(min_length=1)
     permissions: list[str] = []
     external_communication: bool = False
+    argument_rules: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     @field_validator("allowed_tools", "permissions")
     @classmethod
@@ -274,6 +277,115 @@ class OutputGuardSpec(_Strict):
         return v
 
 
+ARGUMENT_KINDS = ("sql_read", "sql_write", "path", "url", "email", "shell", "table_export")
+_SQL_KINDS = ("sql_read", "sql_write", "table_export")
+_SHELL_METACHARS = set(";|&`$><\n\r")
+
+
+def _unique_list(v: list[str]) -> list[str]:
+    if len(set(v)) != len(v):
+        raise ValueError("entries must be unique")
+    return v
+
+
+def _domain_list(v: Any) -> Any:
+    """'allowlist' or a non-empty list of domains (``*.d`` = subdomains of d)."""
+    if v == "allowlist":
+        return v
+    out = [h.strip().lower().rstrip(".") for h in v]
+    if not out or any(not _DOMAIN_RE.match(h[2:] if h.startswith("*.") else h) for h in out):
+        raise ValueError("must be 'allowlist' or a non-empty list of domains")
+    return _unique_list(out)
+
+
+class SqlReadRule(_Strict):
+    tables: list[str] = Field(min_length=1)
+    deny_columns: dict[str, list[str]] = Field(default_factory=dict)
+
+    @field_validator("tables")
+    @classmethod
+    def _uniq_tables(cls, v: list[str]) -> list[str]:
+        return _unique_list(v)
+
+
+class SqlWriteRule(SqlReadRule):
+    operations: list[Literal["insert", "update", "delete"]] = Field(min_length=1)
+
+
+class PathRule(_Strict):
+    paths: list[str] = Field(min_length=1)
+
+    @field_validator("paths")
+    @classmethod
+    def _globs(cls, v: list[str]) -> list[str]:
+        for g in v:
+            if not g or g.startswith("/") or "\\" in g or any(s in (".", "..") for s in g.split("/")):
+                raise ValueError(f"invalid path glob {g!r}")
+        return _unique_list(v)
+
+
+class UrlRule(_Strict):
+    methods: list[str] = Field(min_length=1)
+    schemes: list[Literal["https", "http"]] = Field(default_factory=lambda: ["https"], min_length=1)
+    hosts: Literal["allowlist"] | list[str]
+
+    @field_validator("methods")
+    @classmethod
+    def _methods(cls, v: list[str]) -> list[str]:
+        out = [m.strip().upper() for m in v]
+        if any(not re.fullmatch(r"[A-Z]{3,10}", m) for m in out):
+            raise ValueError("methods must be HTTP method names")
+        return _unique_list(out)
+
+    @field_validator("hosts")
+    @classmethod
+    def _hosts(cls, v: Any) -> Any:
+        return _domain_list(v)
+
+
+class EmailRule(_Strict):
+    recipient_domains: Literal["allowlist"] | list[str]
+    max_recipients: int = Field(default=10, ge=1, le=100)
+
+    @field_validator("recipient_domains")
+    @classmethod
+    def _domains(cls, v: Any) -> Any:
+        return _domain_list(v)
+
+
+class ShellRule(_Strict):
+    commands: list[str] = Field(min_length=1)
+
+    @field_validator("commands")
+    @classmethod
+    def _commands(cls, v: list[str]) -> list[str]:
+        for c in v:
+            if not c or any(ch.isspace() or ch in _SHELL_METACHARS or ch in "'\"" for ch in c):
+                raise ValueError(f"invalid command name {c!r}")
+        return _unique_list(v)
+
+
+class ExportRule(_Strict):
+    tables: list[str] = Field(min_length=1)
+    deny_columns: dict[str, list[str]] = Field(default_factory=dict)
+
+
+RULE_MODELS: dict[str, type[_Strict]] = {
+    "sql_read": SqlReadRule, "sql_write": SqlWriteRule, "path": PathRule, "url": UrlRule,
+    "email": EmailRule, "shell": ShellRule, "table_export": ExportRule,
+}
+
+
+class ArgumentPolicySpec(_Strict):
+    require_rules_at: float = Field(default=0.5, ge=0.0, le=1.0)
+    schema_file: str = Field(default="config/schema.sql", min_length=1, max_length=500)
+
+
+def resolve_schema_file(path: str) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else ROOT_DIR / p
+
+
 class RateLimitSpec(_Strict):
     requests: int = Field(ge=1, le=1_000_000)
     per_seconds: float = Field(gt=0, le=86400)
@@ -296,6 +408,7 @@ class PolicySchema(_Strict):
     limits: LimitsSpec
     rate_limits: dict[str, RateLimitSpec]
     output_guard: OutputGuardSpec = Field(default_factory=OutputGuardSpec)
+    argument_policy: ArgumentPolicySpec = Field(default_factory=ArgumentPolicySpec)
 
     @model_validator(mode="after")
     def _invariants(self) -> "PolicySchema":
@@ -346,7 +459,50 @@ class PolicySchema(_Strict):
 
         if set(self.rate_limits) != set(RATE_LIMIT_GROUPS):
             raise ValueError(f"rate_limits must define exactly {sorted(RATE_LIMIT_GROUPS)}")
+        self._validate_argument_rules(tools, agents)
         return self
+
+    def _validate_argument_rules(self, tools: dict[str, ToolSpec], agents: dict[str, AgentManifest]) -> None:
+        threshold = self.argument_policy.require_rules_at
+        parsed: list[tuple[str, str, str, Any]] = []
+        for agent in agents.values():
+            for tool, rule in agent.argument_rules.items():
+                if tool not in agent.allowed_tools:
+                    raise ValueError(f"agent {agent.agent_id} has argument_rules for {tool!r}, which it is not granted")
+                kind = tools[tool].argument_kind
+                if kind is None:
+                    raise ValueError(f"tool {tool!r} has no argument_kind, so it cannot take argument_rules")
+                try:
+                    parsed.append((agent.agent_id, tool, kind, RULE_MODELS[kind].model_validate(rule)))
+                except ValidationError as exc:
+                    raise ValueError(f"agent {agent.agent_id}: invalid {kind} rule for {tool}: {exc}") from None
+            for tool in agent.allowed_tools:
+                spec = tools[tool]
+                if spec.base_risk >= threshold and tool not in agent.argument_rules:
+                    if spec.argument_kind is None:
+                        raise ValueError(f"agent {agent.agent_id} is granted high-risk tool {tool!r}, which has no "
+                                         "argument_kind and cannot be constrained")
+                    raise ValueError(f"agent {agent.agent_id} is granted high-risk tool {tool!r} "
+                                     f"(base_risk {spec.base_risk}) without argument_rules")
+        sql_rules = [p for p in parsed if p[2] in _SQL_KINDS]
+        if not sql_rules:
+            return
+        from app.security.sql_catalog import SchemaCatalog, SqlAnalysisError
+        try:
+            catalog = SchemaCatalog.from_file(resolve_schema_file(self.argument_policy.schema_file))
+        except (OSError, SqlAnalysisError, sqlite3.Error) as exc:
+            raise ValueError(f"argument_policy.schema_file cannot be loaded: {exc}") from None
+        known = set(catalog.tables())
+        for agent_id, tool, _kind, rule in sql_rules:
+            for table in rule.tables:
+                if table not in known:
+                    raise ValueError(f"agent {agent_id}: {tool} rule names unknown table {table!r}")
+            for table, cols in rule.deny_columns.items():
+                if table not in known:
+                    raise ValueError(f"agent {agent_id}: {tool} deny_columns names unknown table {table!r}")
+                unknown = sorted(set(cols) - set(catalog.columns(table)))
+                if unknown:
+                    raise ValueError(f"agent {agent_id}: {tool} deny_columns names unknown columns {unknown}")
 
 
 class Policy(BaseModel):
@@ -366,6 +522,7 @@ class Policy(BaseModel):
     limits: dict[str, float]
     rate_limits: dict[str, dict[str, float]] = Field(default_factory=dict)
     output_guard: dict[str, Any] = Field(default_factory=lambda: OutputGuardSpec().model_dump())
+    argument_policy: dict[str, Any] = Field(default_factory=lambda: ArgumentPolicySpec().model_dump())
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "Policy":
