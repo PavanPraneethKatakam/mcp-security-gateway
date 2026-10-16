@@ -4,7 +4,7 @@
 # values, inconsistent manifests, unsafe override floors or duplicate keys stop the gateway (fail closed).
 # `version` plus a SHA-256 of the validated content form the policy_version recorded on every event.
 
-version: "2026.09-2"
+version: "2026.10-1"
 
 # ---------------------------------------------------------------------------
 # Tool risk registry (dimension 1). base_risk is the static baseline in [0,1].
@@ -196,3 +196,18 @@ rate_limits:
   admin:         {requests: 10,  per_seconds: 60}
   train:         {requests: 3,   per_seconds: 300}
   auth_failures: {requests: 20,  per_seconds: 60}
+
+# ---------------------------------------------------------------------------
+# Output guard: what the agent receives from a tool (docs/superpowers/specs/2026-10-15-output-guard-design.md).
+#   Segments of a tool result scoring >= session.taint_threshold are replaced by removed_marker; a string
+#   is withheld when more than withhold_fraction of it would be removed. PII in results is masked once
+#   the session is risky (any listed condition); a risky session stays risky.
+# ---------------------------------------------------------------------------
+output_guard:
+  enabled: true
+  min_chars: 12
+  withhold_fraction: 0.5
+  max_scan_chars: 200000
+  removed_marker: "[gateway: removed instruction-like text]"
+  withheld_marker: "[gateway: output withheld — suspected prompt injection]"
+  pii_redact_when: [tainted, external_call, sanitised]
