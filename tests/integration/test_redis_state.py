@@ -351,3 +351,8 @@ async def test_redis_session_state_is_shared_between_replicas(redis_url, tmp_pat
 
     assert len(a.state.get_session(key_suffix).history) == 1
     assert len(b.state.get_session(key_suffix).history) == 1
+
+
+def test_pii_guard_flag_persists_in_redis(store):
+    store.update_session("pii-k", lambda s: setattr(s, "pii_guard", True))
+    assert store.get_session("pii-k").pii_guard is True

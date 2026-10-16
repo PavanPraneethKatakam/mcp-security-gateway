@@ -44,7 +44,7 @@ def _fernet(secret: str) -> Fernet:
 
 def session_to_json(state: SessionState) -> str:
     return json.dumps({"history": [h.model_dump(mode="json") for h in state.history],
-                       "injection_taint": state.injection_taint})
+                       "injection_taint": state.injection_taint, "pii_guard": state.pii_guard})
 
 
 def session_from_json(text: str | None) -> SessionState:
@@ -52,7 +52,8 @@ def session_from_json(text: str | None) -> SessionState:
         return SessionState()
     data = json.loads(text)
     return SessionState(history=[HistoryEntry(**h) for h in data.get("history", [])],
-                        injection_taint=float(data.get("injection_taint", 0.0)))
+                        injection_taint=float(data.get("injection_taint", 0.0)),
+                        pii_guard=bool(data.get("pii_guard", False)))
 
 
 class StateStore(ABC):
