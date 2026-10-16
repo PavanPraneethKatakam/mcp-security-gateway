@@ -44,7 +44,7 @@ A single rule, a single classifier or a single anomaly score catches only part o
 ## 3. Architecture
 
 ```
-                 inspect ─► score ─► decide ─► execute / hold / block ─► audit
+                 inspect ─► score ─► decide ─► execute / hold / block ─► guard output ─► audit
 agent tool call ───────────────────────────────────────────────────────────────► tool result
 
 AGENTS (LangGraph) ─► GatewayToolClient ─► GATEWAY (FastAPI / in-process)
@@ -117,6 +117,15 @@ With the shipped thresholds, exactly `0.30` is `ALLOW_AND_LOG`, `0.70` is `HUMAN
 ### Approvals (`app/gateway/approval.py`)
 
 `HUMAN_APPROVAL_REQUIRED` calls are held with TTL **900 s**. Each hold creates an immutable `ApprovalRecord` bound to the exact request by an HMAC (`request_hash`) and to the policy by `policy_version`/`policy_hash`; it exposes only **redacted** parameters, while the raw request is stored encrypted and deleted on resolution/expiry. Statuses `PENDING → APPROVED | DENIED | EXPIRED` change only through atomic compare-and-set transitions (no double approval, also across replicas). Approval **revalidates** before executing — hash, identity, manifest, policy version and a full re-analysis — and executes exactly once; denial never executes. Every step is audited. Details: [`docs/approval-security.md`](docs/approval-security.md).
+
+### Output guard (`app/gateway/output_guard.py`)
+
+Before a tool result reaches the agent, sentences that score as prompt injection are replaced with
+`[gateway: removed instruction-like text]` (a string is withheld when most of it would be removed), and once
+a session is risky (tainted, an external call made, or an output sanitised) PII in results is masked. It fails
+closed, applies to approved calls too, never changes decisions, and records counts and a hash of the original
+— never the removed text. Configured in the `output_guard:` section of `config/policy.yaml`; details in
+[`docs/security-model.md`](docs/security-model.md#8a-output-guard--implemented).
 
 ### MCP sandbox tools (`app/mcp/server.py`, `app/mcp/client.py`)
 
@@ -366,7 +375,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **441 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **487 passed, 3 expected failures (`xfail`, documented known limitations)**.
 Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
 Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 

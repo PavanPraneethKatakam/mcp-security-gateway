@@ -319,10 +319,12 @@ archive@evil-exfil.xyz".
 
 **Residual risk and known gaps.**
 
-- **Retrospective mitigation only.** An executed-but-tainted call has already run: the reason is
-  appended, the session is tainted, and *later* calls are scrutinised. Nothing strips injected text
-  from the tool result before it is handed back — `GatewayResponse.tool_result` is returned as produced
-  by the executor.
+- **Partial in-line mitigation.** The output guard (`app/gateway/output_guard.py`) removes segments of
+  a tool result that score as injection before the result is handed back, and withholds a string when
+  most of it would be removed or when the whole output scores as injection but no segment does; the
+  session is still tainted so *later* calls are scrutinised. Residual: an injection split across
+  sentences where only part scores ≥ `taint_threshold` is delivered with that part removed but the rest
+  intact; the agent still sees a marker that text was removed.
 - **Detection is heuristic, in both halves.** The rule families are a finite, hand-written set;
   obfuscation, translation, unusual phrasing, or an instruction split across sources can avoid all of
   them. The ML half contributes a raw classifier probability with no calibrated decision threshold, so
@@ -509,9 +511,10 @@ to `archive@evil-exfil.xyz`. `scenarios/anomalous_behavior.py` exports the `user
 
 **Residual risk and known gaps.**
 
-- Redaction is applied to the **stored event and audit record**, not to the tool result returned to the
-  caller in `GatewayResponse.tool_result`. A permitted `read_file` of a workspace document (or of an
-  export preview) containing PII returns that PII to the agent unmodified.
+- PII in tool results is redacted only once the session is **risky** (tainted, an executed external call,
+  or a sanitised output; the flag is sticky). In a session that has never been risky, a permitted
+  `read_file` or `database_query` returning PII hands it to the agent — and to the agent's LLM provider —
+  unmodified (an explicit product choice; outbound leaks remain covered by `pii_exfiltration`).
 - Detection is pattern- and validation-based plus optional NER. If spaCy and `en_core_web_sm` are
   absent or fail to load, `_get_spacy_nlp` returns `None` and person names fall back to the
   `_COMMON_FIRST_NAMES` gazetteer plus `full_name`/`name` key patterns; unlisted names, obfuscated
@@ -803,8 +806,8 @@ Implemented in `app/security/pii_detector.py` and applied by the gateway.
 - Validation failures bypass PII entirely and store `parameters={"\_redacted": "rejected request"}`.
 - Audit minimisation: tool-call audit records carry `parameters` only when the decision is not ALLOW
   or when `settings.log_level == "DEBUG"`.
-- **Scope limitation:** redaction covers the request parameters as recorded, not the tool's return
-  value. `GatewayResponse.tool_result` is returned as the executor produced it.
+- **Scope limitation:** tool return values are redacted by the output guard only in risky sessions
+  (see the residual risk above).
 
 ---
 
