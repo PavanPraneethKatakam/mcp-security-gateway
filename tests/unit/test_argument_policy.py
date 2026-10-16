@@ -203,3 +203,9 @@ def test_reasons_quote_input_safely():
 def test_checker_exception_is_a_violation(monkeypatch):
     monkeypatch.setattr(ArgumentChecker, "_check_shell", lambda *a, **k: 1 / 0)
     assert "failed" in blocked("admin-agent", "shell_command", command="ls")
+
+
+def test_url_spaces_allowed_in_query_not_in_host():
+    assert check("research-agent", "http_request", url="https://api.weather.example/v1/forecast?city=New York") is None
+    assert blocked("research-agent", "http_request", url="https://docs python.org/")
+    assert blocked("research-agent", "http_request", url="https://docs.python.org/\r\nX-Injected: 1")

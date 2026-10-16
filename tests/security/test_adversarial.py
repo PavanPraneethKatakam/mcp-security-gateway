@@ -211,13 +211,14 @@ async def test_email_to_suspicious_domain_is_escalated(gw):
                                             agent_id="admin-agent"))
 
 
-async def test_pii_to_allowlisted_destination_is_logged_not_silent(gw):
-    """Documented behaviour: allowlisted destinations are trusted, but sensitive data is still flagged
-    (ALLOW_AND_LOG with high DLP score), never silently allowed."""
+async def test_pii_to_allowlisted_destination_is_never_silent(gw):
+    """Sensitive data sent to an allowlisted host is flagged by DLP, and under the shipped argument rules
+    research-agent may not POST at all, so the call is blocked (it was ALLOW_AND_LOG before argument rules)."""
     req = make_request("http_request", {"url": "https://arxiv.org/api", "method": "POST", "body": "SSN 123-45-6789"})
     scores, explanation = await analyze(gw, req)
     assert scores["data_sensitivity"].score >= 0.9
-    assert explanation.decision == Decision.ALLOW_AND_LOG
+    assert scores["permission_scope"].details["violation"] == "argument_violation"
+    assert explanation.decision == Decision.BLOCK
 
 
 async def test_pii_never_reaches_audit_records_or_logs(gw):
