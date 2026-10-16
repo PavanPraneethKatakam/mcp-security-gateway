@@ -190,3 +190,57 @@ def test_output_guard_is_part_of_policy_hash():
     a = load(raw())
     b = load(mutated(lambda d: d.setdefault("output_guard", {}).update(withhold_fraction=0.4)))
     assert a.policy_hash != b.policy_hash
+
+
+# --------------------------------------------------------------------------- argument policy
+def test_shipped_policy_scopes_every_high_risk_grant():
+    p = Policy.load(POLICY_FILE)
+    for agent in p.agents.values():
+        for tool in agent.allowed_tools:
+            if p.tools[tool].base_risk >= 0.5:
+                assert tool in agent.argument_rules, (agent.agent_id, tool)
+
+
+ARG_BAD = {
+    "high-risk grant without rules": lambda d: d["agents"]["admin-agent"]["argument_rules"].pop("shell_command"),
+    "rule for a tool not granted": lambda d: d["agents"]["research-agent"]["argument_rules"].update(
+        shell_command={"commands": ["ls"]}),
+    "rule for a tool without argument_kind": lambda d: d["agents"]["research-agent"]["argument_rules"].update(
+        search_files={"paths": ["**"]}),
+    "wrong fields for the kind": lambda d: d["agents"]["admin-agent"]["argument_rules"].update(
+        shell_command={"paths": ["**"]}),
+    "unknown table": lambda d: d["agents"]["data-agent"]["argument_rules"]["database_query"].update(
+        tables=["users", "secrets"]),
+    "unknown denied column": lambda d: d["agents"]["data-agent"]["argument_rules"]["database_query"].update(
+        deny_columns={"users": ["nope"]}),
+    "bad operation": lambda d: d["agents"]["admin-agent"]["argument_rules"]["database_update"].update(
+        operations=["truncate"]),
+    "empty commands": lambda d: d["agents"]["admin-agent"]["argument_rules"]["shell_command"].update(commands=[]),
+    "command with a space": lambda d: d["agents"]["admin-agent"]["argument_rules"]["shell_command"].update(
+        commands=["rm -rf"]),
+    "bad scheme": lambda d: d["agents"]["research-agent"]["argument_rules"]["http_request"].update(schemes=["ftp"]),
+    "unknown argument_kind": lambda d: d["tools"]["read_file"].update(argument_kind="magic"),
+    "high-risk tool without argument_kind": lambda d: d["tools"]["shell_command"].pop("argument_kind"),
+    "missing schema file": lambda d: d.setdefault("argument_policy", {}).update(schema_file="config/nope.sql"),
+    "unknown argument_policy key": lambda d: d.setdefault("argument_policy", {}).update(strict=True),
+}
+
+
+@pytest.mark.parametrize("name", list(ARG_BAD))
+def test_invalid_argument_policy_rejected(name):
+    with pytest.raises(PolicyError):
+        load(mutated(ARG_BAD[name]))
+
+
+def test_require_rules_threshold_is_configurable():
+    def fn(d):
+        d["agents"]["admin-agent"]["argument_rules"].pop("shell_command")
+        d["argument_policy"]["require_rules_at"] = 0.95
+    assert "shell_command" not in load(mutated(fn)).agents["admin-agent"].argument_rules
+
+
+def test_argument_rules_are_part_of_policy_hash():
+    a = load(raw())
+    b = load(mutated(lambda d: d["agents"]["admin-agent"]["argument_rules"]["shell_command"].update(
+        commands=["ls"])))
+    assert a.policy_hash != b.policy_hash
