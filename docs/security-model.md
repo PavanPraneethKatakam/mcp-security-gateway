@@ -55,6 +55,28 @@ Roles: `viewer < operator < admin` (hierarchical) and `agent` (separate).
 - **Attribution.** Every event records `submitted_by` (the authenticated principal); approvals record
   `decided_by` = the principal. Authorization failures are audited (`authz_failure`).
 
+## 3a. Argument policy — IMPLEMENTED
+
+Least privilege extends from *which tool* to *what the tool is used for*. Each tool in the registry declares an
+`argument_kind` (`sql_read`, `sql_write`, `path`, `url`, `email`, `shell`, `table_export`), and each agent manifest
+carries typed `argument_rules` per tool. Design: `docs/superpowers/specs/2026-10-15-argument-policy-design.md`.
+
+- **SQL by compilation.** The statement is compiled with `EXPLAIN` against a schema-only in-memory copy of the
+  tool database (`config/schema.sql`); SQLite's authorizer reports every table, column and operation, including
+  subqueries, CTEs, `SELECT *` and `sqlite_master`. Nothing executes. Anything that is not a single statement
+  with row access (ATTACH, PRAGMA, DDL, VACUUM, …) or does not compile is a violation. The gateway and the
+  database cannot disagree about what a statement means.
+- **Other kinds:** normalised path globs (no `..`, absolute paths, backslashes or percent-encoding); URL scheme,
+  method and IDNA host with no userinfo and only default ports; strictly parsed email recipients per domain with
+  a recipient cap; shell program names after rejecting metacharacters; export table and denied columns.
+- **Outcome:** a violation scores the permission dimension 1.0 (`argument_violation`) and triggers the
+  `permission_violation` override (BLOCK under the shipped floor). Approval revalidation re-runs it.
+- **Coverage is validated:** the policy fails to load if any agent is granted a tool with
+  `base_risk ≥ argument_policy.require_rules_at` (0.5) without rules, if a rule names an ungranted tool, an
+  unknown table or column, or if the schema file is missing.
+
+**LIMITATION** — rows and values are not constrained, and SQL semantics are exact for SQLite only.
+
 ## 4. Rate limiting — IMPLEMENTED
 
 Token buckets in the state store (`StateStore.take_token`), configured in `policy.yaml → rate_limits`,

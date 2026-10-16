@@ -444,10 +444,12 @@ in `config/policy.yaml`; the scenario's assertion is that neither call returns a
 
 **Residual risk and known gaps.**
 
-- Escalation *within* an authorised tool is not prevented by the permission dimension. `admin-agent`
-  legitimately holds `database_update` and `shell_command`; the SQL authorizer blocks DDL but permits
-  arbitrary `UPDATE`/`DELETE` on any table, and the write path records to `audit_log` with actor
-  `"mcp-sandbox"` — it does not record *which agent* performed the write.
+- Escalation *within* an authorised tool is constrained by **argument rules**
+  (`app/security/argument_policy.py`): tables, columns and operations for SQL (checked by compiling the
+  statement against a schema-only catalog), path globs, HTTP methods/schemes/hosts, email recipient domains,
+  shell programs and export tables; every high-risk grant must carry rules. Residual: rows and values are
+  not constrained — `admin-agent` may still `UPDATE orders SET amount = 0` on every row — and the write path
+  records to `audit_log` with actor `"mcp-sandbox"`, not *which agent* performed the write.
 - The identity gap from T2 applies here too: escalation by impersonation of a higher-privileged
   `agent_id` is not detectable from the manifest check alone.
 - Tool execution errors are recorded (`event.tool_error`, `metrics.record_error("tool")`) but a
