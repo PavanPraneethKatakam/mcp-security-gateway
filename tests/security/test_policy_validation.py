@@ -156,3 +156,37 @@ def test_gateway_refuses_to_start_with_bad_policy(tmp_path: Path, monkeypatch):
         get_settings.cache_clear()
         get_policy.cache_clear()
         assert get_policy().policy_hash
+
+
+# --------------------------------------------------------------------------- output_guard section
+def test_output_guard_defaults_when_section_missing():
+    data = mutated(lambda d: d.pop("output_guard", None))
+    p = load(data)
+    assert p.output_guard == {
+        "enabled": True, "min_chars": 12, "withhold_fraction": 0.5, "max_scan_chars": 200000,
+        "removed_marker": "[gateway: removed instruction-like text]",
+        "withheld_marker": "[gateway: output withheld — suspected prompt injection]",
+        "pii_redact_when": ["tainted", "external_call", "sanitised"],
+    }
+
+
+def test_shipped_policy_enables_output_guard():
+    assert Policy.load(POLICY_FILE).output_guard["enabled"] is True
+
+
+@pytest.mark.parametrize("change", [
+    {"withhold_fraction": 0.0}, {"withhold_fraction": 1.5}, {"min_chars": 0}, {"max_scan_chars": 10},
+    {"removed_marker": ""}, {"withheld_marker": "x" * 201}, {"pii_redact_when": ["always"]},
+    {"pii_redact_when": ["tainted", "tainted"]}, {"unknown_key": 1},
+])
+def test_invalid_output_guard_rejected(change):
+    def fn(d):
+        d.setdefault("output_guard", {}).update(change)
+    with pytest.raises(PolicyError):
+        load(mutated(fn))
+
+
+def test_output_guard_is_part_of_policy_hash():
+    a = load(raw())
+    b = load(mutated(lambda d: d.setdefault("output_guard", {}).update(withhold_fraction=0.4)))
+    assert a.policy_hash != b.policy_hash
