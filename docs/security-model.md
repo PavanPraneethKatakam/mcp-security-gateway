@@ -162,6 +162,25 @@ concurrently.
 **LIMITATION** — across processes, the anomaly analysis of two *simultaneous* calls in the same
 session may each see the history before the other's entry (both entries are recorded).
 
+## 7a. Injection-detection canonicalisation — IMPLEMENTED, EVALUATED
+
+`canonicalise()` (`app/security/canonical.py`) runs on every text the injection detector scores (analyzer
+channels and output-guard segments). Canonical text: default-ignorable characters (zero-width, bidi, tag block, variation selectors; Hangul fillers become spaces) and lone surrogates removed, NFKC, letter-spaced runs
+joined, lookalike letters from non-Latin scripts mapped to ASCII inside words that also contain ASCII letters
+(table from Unicode `confusables.txt` 15.1.0, 1,128 entries, never accented Latin). Variants: a de-leeted copy
+(only when ≥ 2 word-sized mixed tokens) and decoded payloads — base64/base64url, hex, percent, HTML entities, `\u`
+escapes, Unicode tag characters ("ASCII smuggling") — kept only if they decode to plausible UTF-8 text. All base64
+payloads form one variant (likewise hex); percent/entity/`\u` decoding is one in-place variant charged by decoded span
+length. Limits: depth ≤ 2, decoded size ≤ min(4 × input, 16 KB); a payload too large for the remaining budget is
+skipped (recorded as `decode_limit`), never an error, and does not stop later payloads from being decoded. A model
+error on one text falls back to rules for that text only. Scores are the
+maximum over variants; obfuscation adds a 0.20 noisy-OR term only to an existing rule signal. Cost: 0.14 ms p95 per
+text. Evidence: `reports/detection_quality_check.md`.
+
+**LIMITATION** — text written entirely in a non-Latin script is not mapped, and obfuscations outside this set
+(tab/NBSP letter spacing, other leetspeak alphabets) are only partly undone (see "Unseen obfuscations" in
+`reports/evaluation_extended.md`).
+
 ## 8a. Output guard — IMPLEMENTED
 
 `OutputGuard` (`app/gateway/output_guard.py`) runs after a tool executed and before its result is

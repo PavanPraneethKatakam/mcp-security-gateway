@@ -441,3 +441,25 @@ boundary. Markov remains the best early detector but has a higher benign FPR at 
 **Limitation.** The benign data are synthetic workflows; real agents may chain tools in orders no training
 workflow shows, which the model will still treat as novel. The fix does not make novel-but-benign
 *within-workflow* transitions acceptable, by design.
+
+## 9. Detection quality (sub-project C)
+
+Design `docs/superpowers/specs/2026-10-17-detection-quality-design.md`; evidence `reports/detection_quality_check.md`.
+
+- **Baseline.** Captured on the previous branch head before any change (`reports/baseline_c/`).
+- **Unseen obfuscations.** Section B gains four transforms the canonicaliser was not designed against (Greek and
+  full-width lookalikes, tab/NBSP letter spacing, percent-encoded base64, an alternative leetspeak alphabet),
+  reported separately and never used for training — section B's own transforms overlap with what the canonicaliser
+  undoes, so they alone would overstate the gain.
+- **Hard-negative corpus.** `scripts/injection_hardneg.py`: 10 families of benign security documentation, 10 of
+  trigger-free paraphrase attacks (a test pins that the rule detector scores every paraphrase template 0), and
+  obfuscated benign texts drawn from the existing train/test split respectively. Two families per category are held
+  out for test; the file is separate from the original corpus so the gateway traces stay byte-identical. A leakage
+  test checks that no xfail text, workspace-document sentence or adversarial test string reaches training.
+- **Experiment D.** Model A's data plus the hard-negative train split, all canonicalised as at inference; same base
+  model, seed and hyper-parameters as A.
+- **Promotion gate.** Declared before training and applied mechanically by `training/promotion_gate.py`: benign FPR
+  ≤ A's on every set with benign rows and every transform, recall ≥ A's on synthetic/deepset/gandalf, both xfails
+  flip, gateway benign FPR not higher; threshold fixed at 0.5. D failed on benign FPR (9 sets/transforms), so A
+  remains the shipped model.
+

@@ -607,6 +607,8 @@ EXPERIMENT_TRAIN = {
     "A_synthetic_baseline": ["synthetic_train", "deepset_train"],
     "B_synthetic_plus_benchmarks": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
     "C_synthetic_plus_promptbench": ["synthetic_train", "deepset_train", "promptbench_train"],
+    # Model A's sets, trained on canonical text plus the hard-negative corpus (scripts/injection_hardneg.py).
+    "D_canonical_hardneg": ["synthetic_train", "deepset_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",

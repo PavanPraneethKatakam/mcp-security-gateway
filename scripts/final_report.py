@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 R = ROOT / "reports"
 CFG = {"rules": "Rule-only", "ml:A_synthetic_baseline": "ML A (shipped)", "ml:B_synthetic_plus_benchmarks": "ML B",
-       "ml:C_synthetic_plus_promptbench": "ML C"}
+       "ml:C_synthetic_plus_promptbench": "ML C", "ml:D_canonical_hardneg": "ML D"}
 
 
 def load(name: str) -> dict[str, Any]:

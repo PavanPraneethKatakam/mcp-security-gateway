@@ -33,6 +33,7 @@ jobs:
       - name: Generate synthetic data and train the anomaly model (seed 42)
         run: |
           python scripts/generate_data.py --samples 10000 --seed 42
+          python scripts/build_hardneg.py
           python scripts/train.py --model anomaly
       - name: Tests (unit, integration, security, API, Redis)
         run: pytest -q -rs

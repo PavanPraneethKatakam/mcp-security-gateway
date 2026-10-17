@@ -185,6 +185,13 @@ def download_public_datasets(raw_dir: Path) -> list[str]:
     return downloaded
 
 
+def canonical_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copy of ``records`` with text replaced by its canonical form (the same function used at inference)."""
+    from app.security.canonical import canonicalise
+
+    return [{**r, "text": canonicalise(str(r["text"])).text} for r in records]
+
+
 def _hardware(device: str) -> dict[str, Any]:
     import platform
 
@@ -240,8 +247,10 @@ def train(
     val_records_override: list[dict[str, Any]] | None = None,
     experiment: str | None = None,
     provenance: dict[str, Any] | None = None,
+    canonicalise: bool = False,
 ) -> dict[str, Any]:
     """Fine-tune a DistilBERT binary prompt-injection classifier."""
+    from app.security.canonical import CANONICALISER_VERSION
     import numpy as np
     import torch
     from torch.utils.data import DataLoader, Dataset
@@ -323,6 +332,11 @@ def train(
 
     if not train_records:
         raise ValueError("Training set is empty after data loading and max_train")
+
+    if canonicalise:
+        train_records = canonical_records(train_records)
+        val_records = canonical_records(val_records)
+        test_records = canonical_records(test_records)
 
     tokenizer = AutoTokenizer.from_pretrained(base_model)
     model = AutoModelForSequenceClassification.from_pretrained(
@@ -470,6 +484,8 @@ def train(
         "test_metrics": test_metrics,
         "threshold": 0.5,
         "training_seconds": training_seconds,
+        "canonicalised": canonicalise,
+        "canonicaliser_version": CANONICALISER_VERSION if canonicalise else None,
     }
 
     with (output_dir / "metadata.json").open("w", encoding="utf-8") as f:

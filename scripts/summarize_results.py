@@ -100,6 +100,7 @@ def main() -> None:
             "ml:A_synthetic_baseline": "ML A (synthetic)",
             "ml:B_synthetic_plus_benchmarks": "ML B (+PB +HB)",
             "ml:C_synthetic_plus_promptbench": "ML C (+PB)",
+            "ml:D_canonical_hardneg": "ML D (canonical + hard neg.)",
         }
 
         def disp(c: str) -> str:
