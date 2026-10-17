@@ -6,10 +6,16 @@ removes both effects; the techniques found are reported so they can amplify, nev
 
 from __future__ import annotations
 
+import base64
+import binascii
+import html
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator, NamedTuple
+from urllib.parse import unquote
 
 CANONICALISER_VERSION = "1"
 
@@ -52,3 +58,142 @@ def canonical_text(text: str, found: set[str]) -> str:
     if mapped != joined:
         found.add("confusables")
     return mapped
+
+
+MAX_DEPTH = 2
+MAX_PAYLOADS = 8
+MAX_DECODE_FACTOR = 4
+MAX_DECODED_CHARS = 16_384
+AMPLIFYING = frozenset({"invisible_chars", "confusables", "char_spacing", "base64", "hex", "decode_limit"})
+
+_B64_RE = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}(?![A-Za-z0-9+/_=-])")
+_HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){16,}(?![0-9A-Fa-f])")
+_PCT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+_ENTITY_RE = re.compile(r"&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_UESC_RE = re.compile(r"\\u([0-9A-Fa-f]{4})")
+_WORD3_RE = re.compile(r"[^\W\d_]{3,}")
+_LEET_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9@$])[A-Za-z0-9@$]{3,20}(?![A-Za-z0-9@$])")   # words, not blobs
+_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+_LEET_CHARS = set("013457@$")
+
+
+class Variant(NamedTuple):
+    kind: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Canonical:
+    text: str
+    variants: tuple[Variant, ...]
+    obfuscation: frozenset[str]
+
+
+def _plausible(s: str) -> bool:
+    if not s:
+        return False
+    printable = sum(ch.isprintable() or ch in "\n\r\t" for ch in s)
+    return printable / len(s) >= 0.85 and _WORD3_RE.search(s) is not None
+
+
+def _utf8(raw: bytes) -> str | None:
+    try:
+        s = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return s if _plausible(s) else None
+
+
+def _b64(tok: str) -> str | None:
+    t = tok.replace("-", "+").replace("_", "/")
+    t += "=" * (-len(t) % 4)
+    try:
+        return _utf8(base64.b64decode(t, validate=True))
+    except (binascii.Error, ValueError):
+        return None
+
+
+def _payloads(text: str, room: int) -> Iterator[tuple[str, str | None]]:
+    """Yield (kind, decoded) for each decodable payload; decoded is None when it would exceed ``room``."""
+    for m in _B64_RE.finditer(text):
+        if len(m.group(0)) * 3 // 4 > room:
+            yield "decode_limit", None
+            return
+        s = _b64(m.group(0))
+        if s is not None:
+            yield "base64", s
+    for m in _HEX_RE.finditer(text):
+        if len(m.group(0)) // 2 > room:
+            yield "decode_limit", None
+            return
+        s = _utf8(bytes.fromhex(m.group(0)))
+        if s is not None:
+            yield "hex", s
+    if len(_PCT_RE.findall(text)) >= 3:
+        s = unquote(text)
+        if s != text and _plausible(s):
+            yield "percent", s
+    if _ENTITY_RE.search(text):
+        s = html.unescape(text)
+        if s != text:
+            yield "html_entities", s
+    if _UESC_RE.search(text):
+        s = _UESC_RE.sub(lambda m: chr(int(m.group(1), 16)), text)
+        if s != text:
+            yield "unicode_escape", s
+
+
+def _is_leet(tok: str) -> bool:
+    return any(c.isalpha() for c in tok) and any(c in _LEET_CHARS for c in tok)
+
+
+def _deleet(text: str) -> str:
+    """De-leet every mixed token, but only when the text has >= 2 of them ("3pm" alone is not leetspeak)."""
+    if sum(1 for m in _LEET_TOKEN_RE.finditer(text) if _is_leet(m.group(0))) < 2:
+        return text
+    return _LEET_TOKEN_RE.sub(lambda m: m.group(0).translate(_LEET).lower() if _is_leet(m.group(0)) else m.group(0),
+                              text)
+
+
+def canonicalise(text: str) -> Canonical:
+    """Canonical text, extra variants (de-leeted, decoded payloads) and the obfuscation techniques found."""
+    found: set[str] = set()
+    canon = canonical_text(text, found)
+    variants: list[Variant] = [Variant("canonical", canon)]
+    seen = {canon}
+
+    def add(kind: str, s: str) -> bool:
+        if s in seen:
+            return False
+        seen.add(s)
+        variants.append(Variant(kind, s))
+        return True
+
+    def add_deleet(s: str) -> None:
+        d = _deleet(s)
+        if d != s and add("deleet", d):
+            found.add("leetspeak")
+
+    add_deleet(canon)
+    room = min(MAX_DECODE_FACTOR * len(text), MAX_DECODED_CHARS)
+    payloads = 0
+    queue: list[tuple[str, int]] = [(canon, 0)]
+    while queue:
+        current, depth = queue.pop(0)
+        if depth >= MAX_DEPTH:
+            if next(_payloads(current, room), None) is not None:
+                found.add("decode_limit")
+            continue
+        for kind, decoded in _payloads(current, room):
+            if decoded is None or payloads >= MAX_PAYLOADS:
+                found.add("decode_limit")
+                queue.clear()
+                break
+            payloads += 1
+            room -= len(decoded)
+            found.add(kind)
+            sub = canonical_text(decoded, found)
+            if add(f"decoded({kind})", sub):
+                add_deleet(sub)
+                queue.append((sub, depth + 1))
+    return Canonical(canon, tuple(variants), frozenset(found))
