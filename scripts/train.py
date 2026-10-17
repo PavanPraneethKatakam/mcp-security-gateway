@@ -46,6 +46,36 @@ def train_injection(args: argparse.Namespace) -> dict:
                  max_length=args.max_length, seed=args.seed, max_train=args.max_train)
 
 
+def _jsonl(path: Path) -> list[dict]:
+    import json
+
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def train_hardneg_experiment(args: argparse.Namespace, name: str, d: Path) -> dict:
+    """Experiment D: model A's data plus the hard-negative corpus, all canonicalised as at inference."""
+    import hashlib
+
+    from training.benchmarks import EXPERIMENT_TRAIN
+    from training.train_prompt_classifier import train
+
+    s = get_settings()
+    files = {split: d / f"injection_hardneg_{split}.jsonl" for split in ("train", "val", "test")}
+    missing = [str(p) for p in files.values() if not p.exists()]
+    if missing:
+        raise SystemExit(f"missing {missing}; run scripts/build_hardneg.py first")
+    provenance = {"hardneg_sha256": {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in files.items()},
+                  "train_sets": EXPERIMENT_TRAIN[name] + ["hardneg_train"],
+                  "val_sets": ["synthetic_val", "hardneg_val"],
+                  "epoch_selection": "best F1 on synthetic + hardneg validation"}
+    return train(d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
+                 s.models_dir / "experiments" / name, base_model=s.injection_base_model, epochs=args.epochs,
+                 max_length=args.max_length, seed=args.seed, max_train=args.max_train,
+                 extra_train_records=_jsonl(files["train"]),
+                 val_records_override=_jsonl(d / "injection_val.jsonl") + _jsonl(files["val"]),
+                 experiment=name, provenance=provenance, canonicalise=True)
+
+
 def train_experiment(args: argparse.Namespace) -> dict:
     import hashlib
 
@@ -54,9 +84,11 @@ def train_experiment(args: argparse.Namespace) -> dict:
 
     s = get_settings()
     name = args.experiment
+    d = s.datasets_dir / "processed"
+    if name == "D_canonical_hardneg":
+        return train_hardneg_experiment(args, name, d)
     extra = training_records(name)
     val = [r for n in VAL_SETS for r in load_built(n)]
-    d = s.datasets_dir / "processed"
     manifest = (BENCH_DIR / "manifest.json").read_bytes()
     provenance = {"benchmark_manifest_sha256": hashlib.sha256(manifest).hexdigest(),
                   "train_sets": EXPERIMENT_TRAIN[name], "val_sets": VAL_SETS,
@@ -78,7 +110,8 @@ def main() -> None:
                         help="injection: do not fetch the public deepset/prompt-injections dataset")
     parser.add_argument("--window", type=int, default=10, help="anomaly: behavioural window length")
     parser.add_argument("--n-estimators", type=int, default=200, help="anomaly: Isolation Forest trees")
-    parser.add_argument("--experiment", choices=["B_synthetic_plus_benchmarks", "C_synthetic_plus_promptbench"],
+    parser.add_argument("--experiment", choices=["B_synthetic_plus_benchmarks", "C_synthetic_plus_promptbench",
+                                                       "D_canonical_hardneg"],
                         default=None, help="train a benchmark experiment instead of the shipped models")
     args = parser.parse_args()
 
