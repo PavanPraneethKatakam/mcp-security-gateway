@@ -8,7 +8,7 @@ a tool is by submitting a call that the gateway inspects, scores and either allo
 for a human, or blocks.
 
 ```
-                 inspect ─► score ─► decide ─► execute / hold / block ─► audit
+                 inspect ─► score ─► decide ─► execute / hold / block ─► guard output ─► audit
 agent tool call ───────────────────────────────────────────────────────────────► tool result
 ```
 

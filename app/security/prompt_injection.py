@@ -350,6 +350,29 @@ def model_segments(text: str, max_chars: int = 400, overlap: int = 80) -> list[s
     return segments or ([text] if text.strip() else [])
 
 
+def sanitise_segments(text: str, max_chars: int = 400) -> list[str]:
+    """Split text into sentence/line segments whose concatenation is exactly ``text``.
+
+    Used by the output guard to replace instruction-like segments in place. Unlike ``model_segments``,
+    nothing is stripped, merged or repeated (no overlap), so every character belongs to one segment.
+    A sentence longer than ``max_chars`` is cut into consecutive ``max_chars`` slices.
+    """
+    units: list[str] = []
+    prev = 0
+    for m in _SENTENCE_SPLIT.finditer(text):
+        units.append(text[prev:m.end()])
+        prev = m.end()
+    if prev < len(text):
+        units.append(text[prev:])
+    segments: list[str] = []
+    for unit in units:
+        if len(unit) > max_chars:
+            segments.extend(unit[i:i + max_chars] for i in range(0, len(unit), max_chars))
+        elif unit:
+            segments.append(unit)
+    return segments
+
+
 def extract_text_values(value: Any, min_len: int = 12) -> list[str]:
     """Natural-language string values inside a (tool result) structure: strings of >= ``min_len``
     characters that contain whitespace. JSON keys, paths, ids and numbers are not scanned — the JSON

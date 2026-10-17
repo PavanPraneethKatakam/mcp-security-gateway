@@ -250,6 +250,30 @@ class LimitsSpec(_Strict):
     max_nesting_depth: int = Field(default=16, ge=2, le=100)
 
 
+OUTPUT_GUARD_CONDITIONS = ("tainted", "external_call", "sanitised")
+
+
+class OutputGuardSpec(_Strict):
+    """What the agent receives from a tool (docs/superpowers/specs/2026-10-15-output-guard-design.md)."""
+
+    enabled: bool = True
+    min_chars: int = Field(default=12, ge=1, le=1000)
+    withhold_fraction: float = Field(default=0.5, gt=0.0, le=1.0)
+    max_scan_chars: int = Field(default=200_000, ge=1000, le=10_000_000)
+    removed_marker: str = Field(default="[gateway: removed instruction-like text]", min_length=1, max_length=200)
+    withheld_marker: str = Field(default="[gateway: output withheld — suspected prompt injection]",
+                                 min_length=1, max_length=200)
+    pii_redact_when: list[Literal["tainted", "external_call", "sanitised"]] = Field(
+        default_factory=lambda: list(OUTPUT_GUARD_CONDITIONS))
+
+    @field_validator("pii_redact_when")
+    @classmethod
+    def _unique_conditions(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("pii_redact_when entries must be unique")
+        return v
+
+
 class RateLimitSpec(_Strict):
     requests: int = Field(ge=1, le=1_000_000)
     per_seconds: float = Field(gt=0, le=86400)
@@ -271,6 +295,7 @@ class PolicySchema(_Strict):
     approvals: ApprovalsSpec
     limits: LimitsSpec
     rate_limits: dict[str, RateLimitSpec]
+    output_guard: OutputGuardSpec = Field(default_factory=OutputGuardSpec)
 
     @model_validator(mode="after")
     def _invariants(self) -> "PolicySchema":
@@ -340,6 +365,7 @@ class Policy(BaseModel):
     approvals: dict[str, Any]
     limits: dict[str, float]
     rate_limits: dict[str, dict[str, float]] = Field(default_factory=dict)
+    output_guard: dict[str, Any] = Field(default_factory=lambda: OutputGuardSpec().model_dump())
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "Policy":
