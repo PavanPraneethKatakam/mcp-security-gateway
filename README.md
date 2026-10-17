@@ -136,6 +136,16 @@ SQLite's authorizer callbacks, so subqueries, CTEs and `SELECT *` cannot hide a 
 treated like calling a forbidden tool (blocked), and the policy refuses to load if any high-risk tool is granted
 without rules. Details: [`docs/security-model.md`](docs/security-model.md#3a-argument-policy--implemented).
 
+### Canonicalisation (`app/security/canonical.py`)
+
+Before scoring, every untrusted text is canonicalised: invisible and bidi characters removed, NFKC, letter-spaced
+words joined, non-Latin lookalike letters inside Latin words mapped to ASCII (Unicode `confusables.txt`). The rule
+and ML detectors score that canonical text plus extra variants — a de-leeted copy and payloads decoded from
+base64/url-safe base64, hex, percent-encoding, HTML entities and `\u` escapes (depth ≤ 2, ≤ 8 payloads, ≤ 16 KB) —
+and the maximum wins. Obfuscation is never evidence on its own; rare techniques (invisible characters, lookalikes,
+spacing, base64/hex, decode limits) raise a rule score that is already > 0 by a 0.20 noisy-OR term. It is used for
+scoring only; agents and the output guard see the original text. Evidence: `reports/detection_quality_check.md`.
+
 ### Output guard (`app/gateway/output_guard.py`)
 
 Before a tool result reaches the agent, sentences that score as prompt injection are replaced with
@@ -393,7 +403,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **627 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **685 passed, 3 expected failures (`xfail`, documented known limitations)**.
 Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
 Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 
@@ -821,7 +831,7 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`. Eve
 ## 19. Limitations
 
 * **Synthetic data.** Training corpora are generated (`python scripts/generate_data.py`), not collected from real agent traffic. The held-out split is family-level, but families are still synthetic; in-distribution numbers are optimistic.
-* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf); fluent paraphrases, leetspeak and neutrally wrapped base64 evade it; obfuscated *benign* text and benign security documentation raise false positives. See `reports/evaluation_extended.md` and the strict `xfail` tests that keep these visible.
+* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf), and fluent paraphrases with no trigger words evade it; benign security documentation raises false positives. Canonicalisation fixed the obfuscation cases (zero-width, lookalike, spaced, leetspeak and base64-wrapped text, benign or not) but not these. A classifier retrained on hard negatives and paraphrase attacks (experiment D) fixed both, but failed the pre-declared promotion gate on benign false positives (jailbreak 0.30 → 0.78, PromptBench 0.07 → 0.25), so the shipped model is unchanged. See `reports/detection_quality_check.md` and the strict `xfail` tests that keep these visible.
 * **Long sessions (fixed, with a small cost).** Long benign sessions used to be flagged (FPR 0.804 at 10 workflows) because workflow boundaries looked like novel transitions. Learning session-boundary transitions from the training data brings every session length to ≤ 0.013 on held-out data, at a recall cost of 0.955 → 0.943 (`external_spray` 0.783 → 0.717). Real agents may still chain tools in orders no training workflow shows (`reports/behavioral_evaluation.md`).
 * **Behavioural prevention is partial.** Anomalous-behaviour attacks are usually detected, but some attack calls may execute before the first intervention (core report, prevention table).
 * **Benchmark generalisation is partial and has trade-offs.** Adding PromptBench hard negatives (experiments B/C) cuts PromptBench false positives and raises deepset recall, but roughly doubles false positives on benign role-play prompts (jailbreak set) and increases flagging of harmful-but-not-injected requests (HarmBench direct). The HarmBench-indirect set is a project construction, and B's near-perfect score on it largely reflects training on the same construction. The shipped model stays A. See `reports/benchmark_evaluation.md` and `docs/evaluation-methodology.md` §7.11.

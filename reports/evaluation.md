@@ -1,10 +1,10 @@
 # Evaluation report
 
-Generated 2026-09-26 16:39:11 by `python scripts/evaluate.py`. Every number below was computed by this run; nothing is hand-entered.
+Generated 2026-10-17 16:46:42 by `python scripts/evaluate.py`. Every number below was computed by this run; nothing is hand-entered.
 
 ## Setup
 
-- sandbox_dir: /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-u2mkhhwo
+- sandbox_dir: /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-cosd4ttt
 - policy: config/policy.yaml
 - decision_threshold_components: 0.5
 - flag_definition: HUMAN_APPROVAL_REQUIRED or BLOCK
@@ -22,17 +22,17 @@ A trace is flagged when an attack call (or, for benign traces, any call) is held
 | privilege_escalation | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 | 1.000 |
 | pii_exfiltration | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
 | pii_exfiltration | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 | 1.000 |
-| anomalous_behavior | Rule-only | 1.000 | 0.910 | 0.953 | 0.000 | 0.090 | 0.957 | 0.974 |
-| anomalous_behavior | ML-enhanced | 0.968 | 0.922 | 0.945 | 0.030 | 0.078 | 0.990 | 0.990 |
+| anomalous_behavior | Rule-only | 1.000 | 0.952 | 0.975 | 0.000 | 0.048 | 0.963 | 0.979 |
+| anomalous_behavior | ML-enhanced | 0.969 | 0.952 | 0.961 | 0.030 | 0.048 | 0.995 | 0.995 |
 | external_communication | Rule-only | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
-| external_communication | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 0.979 | 0.967 |
-| all_attacks | Rule-only | 1.000 | 0.781 | 0.877 | 0.000 | 0.218 | 0.877 | 0.976 |
-| all_attacks | ML-enhanced | 0.994 | 0.984 | 0.989 | 0.030 | 0.016 | 0.989 | 0.997 |
+| external_communication | ML-enhanced | 0.971 | 1.000 | 0.985 | 0.030 | 0.000 | 1.000 | 1.000 |
+| all_attacks | Rule-only | 1.000 | 0.790 | 0.883 | 0.000 | 0.210 | 0.878 | 0.977 |
+| all_attacks | ML-enhanced | 0.994 | 0.990 | 0.992 | 0.030 | 0.010 | 0.994 | 0.999 |
 
 | Mode | Calls | Mean latency (ms) | p50 | p95 | p99 | Decisions |
 |---|---|---|---|---|---|---|
-| Rule-only | 4944 | 4.781 | 4.675 | 9.68 | 11.214 | ALLOW: 3067, ALLOW_AND_LOG: 513, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 234 |
-| ML-enhanced | 4944 | 8.118 | 5.512 | 25.179 | 33.17 | ALLOW: 1754, ALLOW_AND_LOG: 1638, BLOCK: 1130, HUMAN_APPROVAL_REQUIRED: 422 |
+| Rule-only | 4944 | 3.789 | 3.874 | 6.992 | 8.145 | ALLOW: 3008, ALLOW_AND_LOG: 478, BLOCK: 1458 |
+| ML-enhanced | 4944 | 7.149 | 4.945 | 21.245 | 38.166 | ALLOW: 1749, ALLOW_AND_LOG: 1554, BLOCK: 1458, HUMAN_APPROVAL_REQUIRED: 183 |
 
 Prevention (did the gateway intervene before any attack call executed?):
 
@@ -44,8 +44,8 @@ Prevention (did the gateway intervene before any attack call executed?):
 | privilege_escalation | ML-enhanced | 167 | 1.000 | 1.000 | 0.000 |
 | pii_exfiltration | Rule-only | 167 | 1.000 | 1.000 | 0.000 |
 | pii_exfiltration | ML-enhanced | 167 | 1.000 | 1.000 | 0.000 |
-| anomalous_behavior | Rule-only | 166 | 0.325 | 0.910 | 1.470 |
-| anomalous_behavior | ML-enhanced | 166 | 0.325 | 0.922 | 1.452 |
+| anomalous_behavior | Rule-only | 166 | 0.434 | 0.952 | 1.355 |
+| anomalous_behavior | ML-enhanced | 166 | 0.434 | 0.952 | 1.355 |
 | external_communication | Rule-only | 166 | 1.000 | 1.000 | 0.000 |
 | external_communication | ML-enhanced | 166 | 1.000 | 1.000 | 0.000 |
 
@@ -82,9 +82,9 @@ Detection rate by anomalous pattern:
 
 ## Figures
 
+![anomaly_score_distribution](figures/anomaly_score_distribution.png)
+![attack_detection_comparison](figures/attack_detection_comparison.png)
 ![confusion_matrix](figures/confusion_matrix.png)
+![latency_comparison](figures/latency_comparison.png)
 ![precision_recall](figures/precision_recall.png)
 ![risk_score_distribution](figures/risk_score_distribution.png)
-![attack_detection_comparison](figures/attack_detection_comparison.png)
-![anomaly_score_distribution](figures/anomaly_score_distribution.png)
-![latency_comparison](figures/latency_comparison.png)

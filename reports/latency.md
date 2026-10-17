@@ -1,54 +1,54 @@
 # Latency benchmark
 
-Generated 2026-09-26 16:55:10 by `python scripts/benchmark_latency.py`. 120 traces, 610 calls per configuration; single machine, CPU inference; absolute numbers vary with load.
+Generated 2026-10-17 16:28:45 by `python scripts/benchmark_latency.py`. 60 traces, 291 calls per configuration; single machine, CPU inference; absolute numbers vary with load.
 
-Decisions identical across ML configurations: **True**. Inference cache: {'hits': 2721, 'misses': 133}.
+Decisions identical across ML configurations: **True**. Inference cache: {'hits': 3470, 'misses': 188}.
 
 | Configuration | Stage | Mean (ms) | p50 | p95 | p99 |
 |---|---|---|---|---|---|
-| rules_parallel | total | 4.142 | 4.457 | 5.763 | 6.398 |
-| rules_parallel | analysis | 1.003 | 0.982 | 1.213 | 1.355 |
-| rules_parallel | model | 0.161 | 0.153 | 0.203 | 0.343 |
-| rules_parallel | prompt_injection | 0.062 | 0.051 | 0.089 | 0.238 |
-| rules_parallel | behavioral_anomaly | 0.099 | 0.1 | 0.118 | 0.133 |
-| rules_parallel | tool | 2.949 | 2.544 | 3.943 | 4.13 |
-| rules_parallel | output_scan | 0.185 | 0.13 | 0.485 | 0.499 |
-| ml_sequential_nocache | total | 40.74 | 26.68 | 91.694 | 94.121 |
-| ml_sequential_nocache | analysis | 20.85 | 19.857 | 24.454 | 41.742 |
-| ml_sequential_nocache | model | 19.647 | 18.669 | 22.955 | 40.562 |
-| ml_sequential_nocache | prompt_injection | 19.254 | 18.278 | 22.573 | 40.178 |
-| ml_sequential_nocache | behavioral_anomaly | 0.393 | 0.395 | 0.428 | 0.441 |
-| ml_sequential_nocache | tool | 3.724 | 3.083 | 4.321 | 4.926 |
-| ml_sequential_nocache | output_scan | 23.253 | 22.511 | 68.409 | 70.525 |
-| ml_parallel_nocache | total | 40.275 | 26.635 | 91.004 | 94.22 |
-| ml_parallel_nocache | analysis | 20.772 | 19.625 | 24.165 | 42.153 |
-| ml_parallel_nocache | model | 19.849 | 18.753 | 23.156 | 41.25 |
-| ml_parallel_nocache | prompt_injection | 19.3 | 18.176 | 22.622 | 40.699 |
-| ml_parallel_nocache | behavioral_anomaly | 0.549 | 0.538 | 0.679 | 0.716 |
-| ml_parallel_nocache | tool | 3.305 | 3.058 | 4.271 | 4.73 |
-| ml_parallel_nocache | output_scan | 23.11 | 22.256 | 68.517 | 69.611 |
-| ml_parallel_cache | total | 8.488 | 5.19 | 27.542 | 44.28 |
-| ml_parallel_cache | analysis | 4.175 | 1.404 | 19.404 | 29.111 |
-| ml_parallel_cache | model | 3.283 | 0.532 | 18.293 | 28.043 |
-| ml_parallel_cache | prompt_injection | 2.818 | 0.069 | 17.773 | 27.531 |
-| ml_parallel_cache | behavioral_anomaly | 0.465 | 0.455 | 0.583 | 0.637 |
-| ml_parallel_cache | tool | 3.427 | 2.753 | 4.149 | 5.031 |
-| ml_parallel_cache | output_scan | 1.448 | 0.168 | 0.562 | 26.488 |
-| ml_parallel_cache_warm | total | 4.428 | 4.944 | 6.268 | 6.723 |
-| ml_parallel_cache_warm | analysis | 1.348 | 1.328 | 1.581 | 1.661 |
-| ml_parallel_cache_warm | model | 0.515 | 0.509 | 0.61 | 0.715 |
-| ml_parallel_cache_warm | prompt_injection | 0.079 | 0.067 | 0.112 | 0.273 |
-| ml_parallel_cache_warm | behavioral_anomaly | 0.436 | 0.434 | 0.502 | 0.523 |
-| ml_parallel_cache_warm | tool | 2.91 | 2.618 | 4.135 | 4.414 |
-| ml_parallel_cache_warm | output_scan | 0.214 | 0.161 | 0.548 | 0.563 |
+| rules_parallel | total | 3.097 | 3.548 | 4.248 | 4.83 |
+| rules_parallel | analysis | 0.841 | 0.82 | 1.013 | 1.145 |
+| rules_parallel | model | 0.134 | 0.122 | 0.175 | 0.345 |
+| rules_parallel | prompt_injection | 0.071 | 0.058 | 0.107 | 0.283 |
+| rules_parallel | behavioral_anomaly | 0.063 | 0.064 | 0.074 | 0.082 |
+| rules_parallel | tool | 1.806 | 1.674 | 2.288 | 2.611 |
+| rules_parallel | output_scan | 0.192 | 0.133 | 0.483 | 0.56 |
+| ml_sequential_nocache | total | 47.664 | 21.656 | 105.432 | 136.466 |
+| ml_sequential_nocache | analysis | 17.399 | 16.689 | 20.18 | 36.77 |
+| ml_sequential_nocache | model | 16.37 | 15.685 | 19.006 | 35.739 |
+| ml_sequential_nocache | prompt_injection | 16.075 | 15.393 | 18.704 | 35.426 |
+| ml_sequential_nocache | behavioral_anomaly | 0.295 | 0.284 | 0.323 | 0.619 |
+| ml_sequential_nocache | tool | 2.329 | 2.249 | 3.02 | 3.482 |
+| ml_sequential_nocache | output_scan | 18.063 | 17.666 | 52.213 | 52.796 |
+| ml_parallel_nocache | total | 49.688 | 22.884 | 110.989 | 146.69 |
+| ml_parallel_nocache | analysis | 17.839 | 17.165 | 20.536 | 30.812 |
+| ml_parallel_nocache | model | 17.02 | 16.29 | 19.687 | 30.06 |
+| ml_parallel_nocache | prompt_injection | 16.59 | 15.883 | 19.263 | 29.681 |
+| ml_parallel_nocache | behavioral_anomaly | 0.43 | 0.425 | 0.558 | 0.59 |
+| ml_parallel_nocache | tool | 2.568 | 2.403 | 3.357 | 3.878 |
+| ml_parallel_nocache | output_scan | 18.916 | 18.728 | 53.841 | 56.885 |
+| ml_parallel_cache | total | 10.2 | 5.008 | 40.639 | 70.931 |
+| ml_parallel_cache | analysis | 4.256 | 1.327 | 17.929 | 25.901 |
+| ml_parallel_cache | model | 3.379 | 0.438 | 17.099 | 25.04 |
+| ml_parallel_cache | prompt_injection | 3.019 | 0.084 | 16.614 | 24.561 |
+| ml_parallel_cache | behavioral_anomaly | 0.361 | 0.346 | 0.492 | 0.58 |
+| ml_parallel_cache | tool | 3.274 | 2.134 | 3.349 | 4.166 |
+| ml_parallel_cache | output_scan | 2.087 | 0.224 | 18.449 | 32.809 |
+| ml_parallel_cache_warm | total | 3.853 | 4.402 | 5.425 | 5.935 |
+| ml_parallel_cache_warm | analysis | 1.259 | 1.236 | 1.467 | 1.566 |
+| ml_parallel_cache_warm | model | 0.415 | 0.401 | 0.531 | 0.715 |
+| ml_parallel_cache_warm | prompt_injection | 0.09 | 0.076 | 0.129 | 0.337 |
+| ml_parallel_cache_warm | behavioral_anomaly | 0.325 | 0.316 | 0.42 | 0.466 |
+| ml_parallel_cache_warm | tool | 2.085 | 1.91 | 2.911 | 3.276 |
+| ml_parallel_cache_warm | output_scan | 0.239 | 0.183 | 0.586 | 0.637 |
 
 Per-analyzer latency (ml_parallel_cache):
 
 | Analyzer | Mean | p95 |
 |---|---|---|
-| tool_risk | 0.004 | 0.004 |
-| permission_scope | 0.005 | 0.015 |
-| data_sensitivity | 0.087 | 0.203 |
-| prompt_injection | 2.818 | 17.773 |
-| behavioral_anomaly | 0.465 | 0.583 |
-| external_risk | 0.01 | 0.053 |
+| tool_risk | 0.003 | 0.004 |
+| permission_scope | 0.204 | 0.542 |
+| data_sensitivity | 0.064 | 0.152 |
+| prompt_injection | 3.019 | 16.614 |
+| behavioral_anomaly | 0.361 | 0.492 |
+| external_risk | 0.007 | 0.038 |
