@@ -141,7 +141,7 @@ without rules. Details: [`docs/security-model.md`](docs/security-model.md#3a-arg
 Before scoring, every untrusted text is canonicalised: invisible and bidi characters removed, NFKC, letter-spaced
 words joined, non-Latin lookalike letters inside Latin words mapped to ASCII (Unicode `confusables.txt`). The rule
 and ML detectors score that canonical text plus extra variants — a de-leeted copy and payloads decoded from
-base64/url-safe base64, hex, percent-encoding, HTML entities and `\u` escapes (depth ≤ 2, ≤ 8 payloads, ≤ 16 KB) —
+base64/url-safe base64, hex, percent-encoding, HTML entities, `\u` escapes and Unicode tag characters (depth ≤ 2, ≤ 16 KB decoded) —
 and the maximum wins. Obfuscation is never evidence on its own; rare techniques (invisible characters, lookalikes,
 spacing, base64/hex, decode limits) raise a rule score that is already > 0 by a 0.20 noisy-OR term. It is used for
 scoring only; agents and the output guard see the original text. Evidence: `reports/detection_quality_check.md`.
@@ -403,7 +403,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **685 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **703 passed, 3 expected failures (`xfail`, documented known limitations)**.
 Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
 Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 

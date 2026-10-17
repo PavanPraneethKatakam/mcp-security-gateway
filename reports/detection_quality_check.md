@@ -161,3 +161,19 @@ lower bar.
 - External sets (deepset, gandalf, jailbreak, PromptBench, HarmBench) are essentially unchanged by the
   canonicaliser: the shipped detector's generalisation gap is not an obfuscation problem.
 - The paraphrase and security-documentation limitations remain with model A.
+
+## 11. Final-review fixes (after the numbers above)
+
+A fresh whole-branch review found four defects in the canonicaliser, all fixed test-first (commit `d4b9215`):
+
+| Finding | Fix | Regression test |
+|---|---|---|
+| A `\uD800` escape (6 ASCII characters) made ML scoring raise and dropped the whole batch to rules: a held Spanish injection became ALLOW | lone surrogates replaced by U+FFFD, escaped pairs decoded together, cache keys hashed with `surrogatepass`, a model error falls back for that text only | `test_escaped_surrogate_cannot_switch_off_the_classifier` (real model; fails on the pre-fix code) |
+| Percent / entity / `\u` decoders copied the whole text per decoder outside the budget (117 KB page: 14 variants, 293 ms) and starved nested decoding after ~16 KB | one in-place variant charged by decoded span length (same page: 4 variants, 107 ms) | `test_inline_decoding_is_charged_by_span_not_by_copy` |
+| Decode limits could be tripped on purpose (one huge blob, or 8 harmless payloads) to hide a later payload | oversized payloads skipped, not fatal; the payload count cap replaced by the size budget; payloads of one kind share a variant | `test_decode_limits_cannot_hide_a_later_payload` |
+| Unicode tag characters ("ASCII smuggling"), CGJ, variation selectors, Hangul fillers bypassed the invisible-character step | all default-ignorable code points stripped; tag characters become a `decoded(tags)` variant (amplifying) | `test_tag_character_smuggling_becomes_a_variant` and two more |
+
+Canonicaliser version 1 → 2. Re-running the shipped configuration (model A + canonicaliser v2;
+`reports/c_eval/A_canon_v2`, `core_A_canon_v2`) reproduces **every** number in §2, §3, §5 and §6 exactly. Tests after
+the fixes: `pytest -q` → 703 passed, 3 xfailed.
+
