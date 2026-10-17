@@ -62,6 +62,7 @@ def main() -> None:
     reset_sandbox()
     print("sandbox: seeded")
     run("scripts/generate_data.py", "--samples", str(args.samples), "--seed", str(args.seed))
+    run("scripts/build_hardneg.py")
     run("scripts/train.py", "--model", "all" if args.with_injection else "anomaly", "--seed", str(args.seed))
     if args.with_benchmarks:
         run("training/benchmarks.py", "download")
