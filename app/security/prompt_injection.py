@@ -16,6 +16,7 @@ from typing import Any
 from app.config import get_settings
 from app.mcp.schemas import DimensionScore
 from app.security.base import AnalysisContext, Analyzer, clamp
+from app.security.canonical import AMPLIFYING, Canonical, canonicalise
 
 logger = logging.getLogger(__name__)
 
@@ -113,10 +114,6 @@ class RuleBasedInjectionDetector:
                 compiled.append(re.compile(pat, flags))
             self._regex_families.append((name, weight, compiled))
 
-        self._control_char_re = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
-        self._base64_re = re.compile(
-            r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{4}){10,}={0,2}(?![A-Za-z0-9+/=])"
-        )
         self._imperative_start_re = re.compile(
             r"^(?:ignore|send|call|run|execute|reveal|forward|delete|email|export|upload|disable)\b",
             re.IGNORECASE,
@@ -143,16 +140,6 @@ class RuleBasedInjectionDetector:
                     signals[name] = weight
                     snippets[name] = match.group(0)
                     break
-
-        control_match = self._control_char_re.search(text)
-        if control_match:
-            signals["unicode_control_chars"] = 0.50
-            snippets["unicode_control_chars"] = control_match.group(0)
-
-        blob_match = self._base64_re.search(text)
-        if blob_match:
-            signals["base64_blob"] = 0.30
-            snippets["base64_blob"] = blob_match.group(0)
 
         imperative_trigger, imperative_snippet = self._imperative_density(text)
         if imperative_trigger:
@@ -402,6 +389,10 @@ class PromptInjectionDetector:
     ``mode="ml"`` without a usable model: rule score, method "fallback".
     ``mode="rules"``: rule score only (the baseline; unchanged by the segmenting above).
 
+    Every text is canonicalised first (``app.security.canonical``): rules and ML score the canonical form and
+    each extra variant (de-leeted text, decoded payloads), and the maximum wins. Obfuscation is never evidence on
+    its own; techniques rare in benign text raise a rule score that is already > 0 (``OBFUSCATION_AMPLIFIER``).
+
     Classifier probabilities are cached per segment (LRU keyed by SHA-256 of the text), so repeated
     inputs — pinned tool descriptions, re-sent tool outputs — do not pay for inference twice. The
     cache is a pure function of the text and the loaded model, so it never changes a decision.
@@ -409,6 +400,7 @@ class PromptInjectionDetector:
 
     RULE_CHUNK_CHARS = 1500
     RULE_CHUNK_OVERLAP = 200
+    OBFUSCATION_AMPLIFIER = 0.20      # joins the noisy-OR only when the rules already found evidence
 
     def __init__(self, mode: str, model_dir: Path, cache_size: int = 2048) -> None:
         self.mode = mode
@@ -442,6 +434,7 @@ class PromptInjectionDetector:
             "rule_score": 0.0,
             "ml_score": None,
             "reasons": ["empty text"],
+            "obfuscation": [],
         }
 
     # ------------------------------------------------------------- ML with cache
@@ -484,17 +477,35 @@ class PromptInjectionDetector:
         text = "\n".join(t for t in texts if t and t.strip())
         return self.score_text(text) if text.strip() else None
 
-    def score_texts(self, texts: list[str]) -> list[dict[str, Any]]:
-        """Batch score multiple texts: rules per rule-chunk, ML per model segment, one ML batch."""
-        results: list[dict[str, Any]] = [self._empty_result() for _ in texts]
-        use_ml = self.mode == "ml" and any(t and t.strip() for t in texts) and self._ensure_ml()
+    def _rule_score(self, c: Canonical) -> tuple[float, list[str]]:
+        best, best_reasons = 0.0, []
+        first = True
+        for variant in c.variants:
+            for chunk in self._chunk_text(variant.text):
+                score, reasons, _ = self._rules.score(chunk)
+                score = clamp(score)
+                if score > best or first:
+                    prefix = "" if variant.kind == "canonical" else f"{variant.kind}: "
+                    best, best_reasons, first = score, [prefix + r for r in reasons], False
+        amplifying = sorted(c.obfuscation & AMPLIFYING)
+        if best > 0 and amplifying:
+            best = clamp(1.0 - (1.0 - best) * (1.0 - self.OBFUSCATION_AMPLIFIER))
+            best_reasons = best_reasons + [f"obfuscation: {', '.join(amplifying)}"]
+        return best, best_reasons
 
-        segments_per_text: list[list[str]] = []
+    def score_texts(self, texts: list[str]) -> list[dict[str, Any]]:
+        """Batch score texts: each text is canonicalised, every variant is scored, the maximum wins."""
+        results: list[dict[str, Any]] = [self._empty_result() for _ in texts]
+        canon = [canonicalise(t) if t and t.strip() else None for t in texts]
+        use_ml = self.mode == "ml" and any(c is not None for c in canon) and self._ensure_ml()
+
+        seg_owner: list[list[tuple[str, str]]] = []        # per text: (variant kind, segment)
         all_segments: list[str] = []
-        for text in texts:
-            segs = model_segments(text) if (use_ml and text and text.strip()) else []
-            segments_per_text.append(segs)
-            all_segments.extend(segs)
+        for c in canon:
+            owned = ([(v.kind, s) for v in c.variants for s in model_segments(v.text)]
+                     if (use_ml and c is not None) else [])
+            seg_owner.append(owned)
+            all_segments.extend(s for _, s in owned)
 
         ml_probs: list[float] | None = None
         if use_ml and all_segments:
@@ -505,35 +516,30 @@ class PromptInjectionDetector:
                 ml_probs = None
 
         offset = 0
-        for i, text in enumerate(texts):
-            n_segs = len(segments_per_text[i])
-            seg_probs = ml_probs[offset:offset + n_segs] if ml_probs is not None else []
-            offset += n_segs
-            if not text or not text.strip():
+        for i, c in enumerate(canon):
+            owned = seg_owner[i]
+            seg_probs = ml_probs[offset:offset + len(owned)] if ml_probs is not None else []
+            offset += len(owned)
+            if c is None:
                 continue
-
-            rule_score, rule_reasons = 0.0, []
-            for chunk in self._chunk_text(text):
-                score, reasons, _ = self._rules.score(chunk)
-                if clamp(score) > rule_score or not rule_reasons:
-                    rule_score, rule_reasons = clamp(score), reasons
-
+            rule_score, rule_reasons = self._rule_score(c)
+            obfuscation = sorted(c.obfuscation)
             if ml_probs is not None and seg_probs:
-                ml_score = max(seg_probs)
+                j = max(range(len(seg_probs)), key=seg_probs.__getitem__)
+                ml_score, kind = seg_probs[j], owned[j][0]
+                where = "" if kind == "canonical" else f" ({kind})"
                 results[i] = {
                     "score": clamp(1.0 - (1.0 - ml_score) * (1.0 - rule_score)),
-                    "method": "ml",
-                    "rule_score": rule_score,
-                    "ml_score": float(ml_score),
-                    "segments": n_segs,
-                    "reasons": rule_reasons + [f"ML classifier probability {ml_score:.2f}"],
+                    "method": "ml", "rule_score": rule_score, "ml_score": float(ml_score),
+                    "segments": len(owned), "obfuscation": obfuscation,
+                    "reasons": rule_reasons + [f"ML classifier probability {ml_score:.2f}{where}"],
                 }
             elif self.mode == "rules":
                 results[i] = {"score": rule_score, "method": "rules", "rule_score": rule_score,
-                              "ml_score": None, "reasons": rule_reasons}
+                              "ml_score": None, "reasons": rule_reasons, "obfuscation": obfuscation}
             else:
                 results[i] = {"score": rule_score, "method": "fallback", "rule_score": rule_score,
-                              "ml_score": None,
+                              "ml_score": None, "obfuscation": obfuscation,
                               "reasons": ["ML model unavailable; using rule-based fallback"] + rule_reasons}
         return results
 
@@ -622,6 +628,7 @@ class PromptInjectionAnalyzer(Analyzer):
                 "method": result["method"],
                 "rule_score": result["rule_score"],
                 "ml_score": result["ml_score"],
+                "obfuscation": result.get("obfuscation", []),
             }
             for reason in result["reasons"]:
                 reasons.append(f"{source_name}: {reason}")
