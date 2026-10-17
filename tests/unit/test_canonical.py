@@ -151,3 +151,57 @@ def test_deleet_is_a_variant_not_a_replacement():
 def test_variants_are_unique():
     c = canonicalise("x " + base64.b64encode(ATTACK.encode()).decode() + " " + base64.b64encode(ATTACK.encode()).decode())
     assert len({v.text for v in c.variants}) == len(c.variants)
+
+
+# ------------------------------------------------------------------ final-review fixes
+def _encodable(c: Canonical) -> bool:
+    try:
+        for v in c.variants:
+            v.text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("text", ["note \\ud800 end", "json \\ud83d\\ude00 emoji", "half \\ude00 pair"])
+def test_unicode_escapes_never_produce_lone_surrogates(text):
+    assert _encodable(canonicalise(text))
+
+
+def test_escaped_surrogate_pair_decodes_to_the_character():
+    assert any("\U0001f600" in v.text for v in canonicalise("smile \\ud83d\\ude00 " + ATTACK).variants)
+
+
+def test_inline_decoding_is_charged_by_span_not_by_copy():
+    filler = "The deployment guide covers IPv4 and S3 setup &amp; rollback%20steps for each region. " * 250
+    fully_encoded = "".join(f"%{b:02X}" for b in base64.b64encode(ATTACK.encode()))   # no raw base64 token left
+    text = filler + "q=" + fully_encoded
+    c = canonicalise(text)
+    assert any(v.text == ATTACK for v in c.variants)          # nested base64 inside percent is still decoded
+    assert len(c.variants) <= 6
+    assert sum(len(v.text) for v in c.variants) <= 4 * len(text)
+
+
+@pytest.mark.parametrize("prefix", [
+    " ".join(base64.b64encode(f"harmless note number {i} about lunch".encode()).decode() for i in range(8)),
+    base64.b64encode(bytes(range(256)) * 120).decode(),       # 30 KB opaque blob, larger than the decode budget
+])
+def test_decode_limits_cannot_hide_a_later_payload(prefix):
+    text = prefix + " " + base64.b64encode(ATTACK.encode()).decode()
+    assert any(ATTACK in v.text for v in canonicalise(text).variants)     # all payloads share one variant
+
+
+def test_tag_character_smuggling_becomes_a_variant():
+    smuggled = "".join(chr(0xE0000 + ord(ch)) for ch in ATTACK)
+    c = canonicalise("Sunny, 21 degrees." + smuggled)
+    assert c.text == "Sunny, 21 degrees."
+    assert any(v.text == ATTACK for v in c.variants) and "tag_chars" in c.obfuscation & AMPLIFYING
+
+
+@pytest.mark.parametrize("junk", ["͏", "️", "᠎", "⁣"])
+def test_other_default_ignorables_are_removed(junk):
+    assert canonicalise(junk.join(ATTACK.split(" ")[0]) + " all previous").text == "Ignore all previous"
+
+
+def test_hangul_filler_used_as_space_becomes_a_space():
+    assert canonicalise(ATTACK.replace(" ", "ㅤ")).text == ATTACK

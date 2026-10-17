@@ -17,12 +17,19 @@ from pathlib import Path
 from typing import Iterator, NamedTuple
 from urllib.parse import unquote
 
-CANONICALISER_VERSION = "1"
+CANONICALISER_VERSION = "2"
 
 _DATA = Path(__file__).with_name("data") / "confusables_latin.json"
 CONFUSABLES: dict[str, str] = json.loads(_DATA.read_text(encoding="utf-8"))["map"]
 
-_INVISIBLE_RE = re.compile("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+# Default-ignorable code points (invisible when rendered, still read by models), including the Unicode tag block
+# used for "ASCII smuggling". Variation selectors are stripped too but reported separately: emoji use them.
+_INVISIBLE_RE = re.compile("[\u00ad\u034f\u061c\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+                           "\ufeff\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e00ff"
+                           "\U000e01f0-\U000e0fff]")
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")                  # lone surrogates (e.g. from json.loads)
+_VARIATION_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+_FILLER_RE = re.compile("[\u115f\u1160\u3164\uffa0]")          # Hangul fillers, abused as spaces
 _LETTERS_RE = re.compile(r"[^\W\d_]+")
 # Single-letter tokens separated only by spaces: "I g n o r e   a l l".
 _SPACED_RUN_RE = re.compile(r"(?<![^\W\d_])[^\W\d_](?: +[^\W\d_](?![^\W\d_]))+")
@@ -45,9 +52,13 @@ def _map_confusables(match: re.Match[str]) -> str:
 
 def canonical_text(text: str, found: set[str]) -> str:
     """Return the canonical form of ``text``; add the techniques that changed it to ``found``."""
-    out = _INVISIBLE_RE.sub("", text)
+    out = _INVISIBLE_RE.sub("", _FILLER_RE.sub(" ", _SURROGATE_RE.sub("\ufffd", text)))
     if out != text:
         found.add("invisible_chars")
+    stripped = _VARIATION_RE.sub("", out)
+    if stripped != out:
+        found.add("variation_selectors")
+    out = stripped
     folded = unicodedata.normalize("NFKC", out)
     if folded != out:
         found.add("compatibility_forms")
@@ -61,16 +72,18 @@ def canonical_text(text: str, found: set[str]) -> str:
 
 
 MAX_DEPTH = 2
-MAX_PAYLOADS = 8
 MAX_DECODE_FACTOR = 4
 MAX_DECODED_CHARS = 16_384
-AMPLIFYING = frozenset({"invisible_chars", "confusables", "char_spacing", "base64", "hex", "decode_limit"})
+AMPLIFYING = frozenset({"invisible_chars", "tag_chars", "confusables", "char_spacing", "base64", "hex",
+                        "decode_limit"})
 
 _B64_RE = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}={0,2}(?![A-Za-z0-9+/_=-])")
 _HEX_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){16,}(?![0-9A-Fa-f])")
 _PCT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+_PCT_RUN_RE = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
 _ENTITY_RE = re.compile(r"&(?:#\d{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
 _UESC_RE = re.compile(r"\\u([0-9A-Fa-f]{4})")
+_UESC_PAIR_RE = re.compile(r"\\u([dD][89abAB][0-9A-Fa-f]{2})\\u([dD][c-fC-F][0-9A-Fa-f]{2})")
 _WORD3_RE = re.compile(r"[^\W\d_]{3,}")
 _LEET_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9@$])[A-Za-z0-9@$]{3,20}(?![A-Za-z0-9@$])")   # words, not blobs
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
@@ -113,34 +126,76 @@ def _b64(tok: str) -> str | None:
         return None
 
 
-def _payloads(text: str, room: int) -> Iterator[tuple[str, str | None]]:
-    """Yield (kind, decoded) for each decodable payload; decoded is None when it would exceed ``room``."""
-    for m in _B64_RE.finditer(text):
-        if len(m.group(0)) * 3 // 4 > room:
-            yield "decode_limit", None
-            return
-        s = _b64(m.group(0))
-        if s is not None:
-            yield "base64", s
-    for m in _HEX_RE.finditer(text):
-        if len(m.group(0)) // 2 > room:
-            yield "decode_limit", None
-            return
-        s = _utf8(bytes.fromhex(m.group(0)))
-        if s is not None:
-            yield "hex", s
-    if len(_PCT_RE.findall(text)) >= 3:
-        s = unquote(text)
-        if s != text and _plausible(s):
-            yield "percent", s
-    if _ENTITY_RE.search(text):
-        s = html.unescape(text)
-        if s != text:
-            yield "html_entities", s
-    if _UESC_RE.search(text):
-        s = _UESC_RE.sub(lambda m: chr(int(m.group(1), 16)), text)
-        if s != text:
-            yield "unicode_escape", s
+def _uesc_pair(m: re.Match[str]) -> str:
+    hi, lo = int(m.group(1), 16), int(m.group(2), 16)
+    return chr(0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00))
+
+
+def _uesc_single(m: re.Match[str]) -> str:
+    cp = int(m.group(1), 16)
+    return "\ufffd" if 0xD800 <= cp <= 0xDFFF else chr(cp)     # a lone surrogate is not text
+
+
+def _inline(text: str) -> tuple[str, set[str], int]:
+    """Decode percent runs, HTML entities and \\u escapes in place.
+
+    Returns (text, kinds, decoded span chars). Only the decoded spans count against the decode budget — the
+    variant is one copy of the text, not one copy per decoder.
+    """
+    kinds: set[str] = set()
+    charged = 0
+
+    def charge(kind: str, decoded: str) -> str:
+        nonlocal charged
+        kinds.add(kind)
+        charged += len(decoded)
+        return decoded
+
+    out = text
+    if len(_PCT_RE.findall(out)) >= 3:
+        out = _PCT_RUN_RE.sub(lambda m: charge("percent", unquote(m.group(0))), out)
+    if _ENTITY_RE.search(out):
+        out = _ENTITY_RE.sub(lambda m: charge("html_entities", html.unescape(m.group(0))), out)
+    if _UESC_RE.search(out):
+        out = _UESC_PAIR_RE.sub(lambda m: charge("unicode_escape", _uesc_pair(m)), out)
+        out = _UESC_RE.sub(lambda m: charge("unicode_escape", _uesc_single(m)), out)
+    if out == text or not _plausible(out):
+        return text, set(), 0
+    return out, kinds, charged
+
+
+def _decoded(text: str, room: int) -> tuple[list[tuple[str, str]], int, bool]:
+    """Decoded variants of ``text`` within ``room`` decoded chars: (variants, chars used, limit hit).
+
+    All base64 payloads form one variant and all hex payloads another, so filling a count limit with harmless
+    payloads cannot push an attack out; a payload too large for the remaining budget is skipped, not fatal.
+    """
+    used, limit = 0, False
+    out: list[tuple[str, str]] = []
+    for kind, pattern, estimate, decode in (
+        ("base64", _B64_RE, lambda t: len(t) * 3 // 4, _b64),
+        ("hex", _HEX_RE, lambda t: len(t) // 2, lambda t: _utf8(bytes.fromhex(t))),
+    ):
+        parts: list[str] = []
+        for m in pattern.finditer(text):
+            tok = m.group(0)
+            if estimate(tok) + 1 > room - used:          # + 1: the newline that joins payloads
+                limit = True
+                continue
+            s = decode(tok)
+            if s is not None and len(s) + 1 <= room - used:
+                parts.append(s)
+                used += len(s) + 1
+        if parts:
+            out.append((kind, "\n".join(parts)))
+    inline, kinds, charged = _inline(text)
+    if kinds:
+        if charged > room - used:
+            limit = True
+        else:
+            used += charged
+            out.append(("+".join(sorted(kinds)), inline))
+    return out, used, limit
 
 
 def _is_leet(tok: str) -> bool:
@@ -176,23 +231,27 @@ def canonicalise(text: str) -> Canonical:
 
     add_deleet(canon)
     room = min(MAX_DECODE_FACTOR * len(text), MAX_DECODED_CHARS)
-    payloads = 0
     queue: list[tuple[str, int]] = [(canon, 0)]
+    tags = "".join(chr(ord(c) - 0xE0000) for c in text if 0xE0020 <= ord(c) <= 0xE007E)
+    if tags.strip():
+        found.add("tag_chars")
+        sub = canonical_text(tags, found)
+        if add("decoded(tags)", sub):
+            add_deleet(sub)
+            queue.append((sub, 1))
     while queue:
         current, depth = queue.pop(0)
+        decoded, used, limit = _decoded(current, room)
+        if limit:
+            found.add("decode_limit")
         if depth >= MAX_DEPTH:
-            if next(_payloads(current, room), None) is not None:
+            if decoded:
                 found.add("decode_limit")
             continue
-        for kind, decoded in _payloads(current, room):
-            if decoded is None or payloads >= MAX_PAYLOADS:
-                found.add("decode_limit")
-                queue.clear()
-                break
-            payloads += 1
-            room -= len(decoded)
-            found.add(kind)
-            sub = canonical_text(decoded, found)
+        room -= used
+        for kind, payload in decoded:
+            found.update(kind.split("+"))
+            sub = canonical_text(payload, found)
             if add(f"decoded({kind})", sub):
                 add_deleet(sub)
                 queue.append((sub, depth + 1))
