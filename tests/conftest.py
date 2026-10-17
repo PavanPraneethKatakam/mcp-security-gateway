@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 import pytest  # noqa: E402
 
-from app.config import get_policy, get_settings  # noqa: E402
+from app.config import Policy, get_policy, get_settings  # noqa: E402
 from app.gateway.factory import build_gateway  # noqa: E402
 from app.gateway.gateway import SecurityGateway  # noqa: E402
 from app.mcp.schemas import ToolCallContext, ToolCallRequest  # noqa: E402
@@ -48,6 +48,24 @@ def gateway(tmp_path, sandbox) -> SecurityGateway:
 def ml_gateway(tmp_path, sandbox) -> SecurityGateway:
     """ML-enhanced gateway (falls back to rules for any model that is not trained)."""
     return build_gateway(events_db=tmp_path / "events.db", detection_mode="ml")
+
+
+def approval_test_policy() -> Policy:
+    """The shipped policy plus one test-only rule: research-agent may POST to the suspicious test webhook.
+
+    Approval tests need a call the rule-only gateway deterministically *holds* (suspicious_destination,
+    floor 0.70). Under the shipped argument rules research-agent may only GET allowlisted hosts, so that call
+    would be blocked before it could be held. The approval mechanics are what these tests exercise.
+    """
+    data = get_policy().model_dump(mode="json")
+    for t in data["tools"].values():
+        t.pop("name", None)
+    for a in data["agents"].values():
+        a.pop("agent_id", None)
+    rule = data["agents"]["research-agent"]["argument_rules"]["http_request"]
+    rule["methods"] = ["GET", "POST"]
+    rule["hosts"] = [*data["external"]["allowlist_domains"], "webhook-sink.ru"]
+    return Policy.from_mapping(data)
 
 
 def make_request(tool: str, parameters: dict | None = None, agent_id: str | None = "research-agent",

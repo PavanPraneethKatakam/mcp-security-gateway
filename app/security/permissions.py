@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 from app.config import AgentManifest, ToolSpec
 from app.mcp.schemas import DimensionScore
+from app.security.argument_policy import ArgumentChecker
 from app.security.base import AnalysisContext, Analyzer
 
 
-def check_permissions(manifest: AgentManifest | None, spec: ToolSpec | None, tool: str) -> tuple[float, list[str], dict]:
+def check_permissions(manifest: AgentManifest | None, spec: ToolSpec | None, tool: str,
+                      parameters: dict[str, Any] | None = None,
+                      checker: ArgumentChecker | None = None) -> tuple[float, list[str], dict]:
     """Return (score, reasons, details) for a least-privilege check.
 
-    * unknown agent / unknown tool / tool outside the manifest  -> 1.0 (violation)
-    * tool in manifest but a required permission is not granted -> 0.8
-    * tool in manifest with all required permissions            -> 0.0
+    * unknown agent / unknown tool / tool outside the manifest     -> 1.0 (violation)
+    * tool in manifest but a required permission is not granted    -> 0.8
+    * arguments outside the agent's argument_rules (with a checker) -> 1.0 (argument_violation)
+    * tool in manifest with all required permissions               -> 0.0
     """
     if manifest is None:
         return 1.0, ["Agent identity is missing or has no capability manifest"], {"violation": "unknown_agent"}
@@ -34,6 +39,10 @@ def check_permissions(manifest: AgentManifest | None, spec: ToolSpec | None, too
             [f"Agent '{manifest.agent_id}' lacks permissions {missing} required by '{tool}'"],
             {"violation": "missing_permissions", "missing_permissions": missing},
         )
+    if checker is not None:
+        violation = checker.check(manifest, spec, tool, parameters or {})
+        if violation is not None:
+            return 1.0, [violation.reason], {"violation": "argument_violation", "rule": violation.rule}
     return 0.0, [f"'{tool}' is within the capability manifest of '{manifest.agent_id}'"], {"violation": None}
 
 
@@ -44,7 +53,8 @@ class PermissionScopeAnalyzer(Analyzer):
 
     def analyze(self, ctx: AnalysisContext) -> DimensionScore:
         start = time.perf_counter()
-        score, reasons, details = check_permissions(ctx.manifest, ctx.tool_spec, ctx.request.tool)
+        score, reasons, details = check_permissions(ctx.manifest, ctx.tool_spec, ctx.request.tool,
+                                                    ctx.request.parameters, ArgumentChecker.for_policy(ctx.policy))
         return DimensionScore(
             name=self.name,
             score=score,

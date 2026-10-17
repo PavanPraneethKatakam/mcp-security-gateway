@@ -39,9 +39,10 @@ def _triggered_overrides(scores: dict[str, DimensionScore], policy: Policy) -> l
         out.append(("unknown_agent", ov["unknown_agent"]["floor"], "Unknown or missing agent identity"))
     elif perm == "unknown_tool" and on("unknown_tool"):
         out.append(("unknown_tool", ov["unknown_tool"]["floor"], "Unregistered tool"))
-    elif perm in ("tool_not_in_manifest", "missing_permissions") and on("permission_violation"):
-        out.append(("permission_violation", ov["permission_violation"]["floor"],
-                    "Least-privilege violation (tool outside the agent's capability manifest)"))
+    elif perm in ("tool_not_in_manifest", "missing_permissions", "argument_violation") and on("permission_violation"):
+        why = ("arguments outside the agent's rules" if perm == "argument_violation"
+               else "tool outside the agent's capability manifest")
+        out.append(("permission_violation", ov["permission_violation"]["floor"], f"Least-privilege violation ({why})"))
 
     dlp = scores["data_sensitivity"].score
     ext = scores["external_risk"].details

@@ -19,7 +19,7 @@ from app.gateway.factory import build_gateway
 from app.gateway.state import SQLiteStateStore
 from app.mcp.schemas import ApprovalStatus, Decision, DimensionScore, ToolCallRequest
 from app.security.base import Analyzer
-from tests.conftest import make_request
+from tests.conftest import approval_test_policy, make_request
 
 SECRET = "s" * 48
 
@@ -44,9 +44,10 @@ def held_request(session: str = "held-session", request_id: str = "held-1") -> T
 
 
 @pytest.fixture
-def counted(gateway):
-    gateway.executor = CountingExecutor(gateway.executor)
-    return gateway
+def counted(tmp_path, sandbox):
+    gw = build_gateway(events_db=tmp_path / "events.db", detection_mode="rules", policy=approval_test_policy())
+    gw.executor = CountingExecutor(gw.executor)
+    return gw
 
 
 async def hold(gw, **kw) -> tuple[Any, ToolCallRequest]:
@@ -220,6 +221,7 @@ async def test_tool_removed_from_manifest_blocks_approval(counted):
     data["agents"]["research-agent"]["allowed_tools"] = ["read_file", "search_files"]
     data["agents"]["research-agent"]["permissions"] = ["fs.read"]
     data["agents"]["research-agent"]["external_communication"] = False
+    data["agents"]["research-agent"]["argument_rules"] = {}   # rules may only name granted tools
     data["approvals"]["on_policy_change"] = "revalidate"
     counted.policy = Policy.from_mapping(data)
     with pytest.raises(ApprovalError) as exc:
@@ -276,7 +278,7 @@ def _replica(tmp_path, sandbox_ok: bool = True):
     settings = get_settings().model_copy(update={"approval_secret": SECRET, "state_backend": "sqlite"})
     state = SQLiteStateStore(tmp_path / "shared-state.db", SECRET)
     gw = build_gateway(settings=settings, events_db=tmp_path / "shared-events.db",
-                       detection_mode="rules", state=state)
+                       detection_mode="rules", policy=approval_test_policy(), state=state)
     gw.executor = CountingExecutor(gw.executor)
     return gw
 

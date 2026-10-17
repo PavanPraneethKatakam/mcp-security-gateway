@@ -22,7 +22,7 @@ from app.gateway.approval import ApprovalError
 from app.gateway.factory import build_gateway
 from app.gateway.state import RedisStateStore, build_state_store
 from app.mcp.schemas import ApprovalRecord, ApprovalStatus, Decision, HistoryEntry
-from tests.conftest import make_request
+from tests.conftest import approval_test_policy, make_request
 
 SECRET = "s" * 48
 
@@ -300,7 +300,7 @@ async def test_two_gateway_replicas_on_redis_cannot_both_approve(redis_url, tmp_
     counters: list[CountingExecutor] = []
     for i in range(2):
         gw = build_gateway(settings=settings, events_db=tmp_path / f"ev{i}.db",
-                           detection_mode="rules",
+                           detection_mode="rules", policy=approval_test_policy(),
                            state=RedisStateStore(redis_url, SECRET, prefix=prefix))
         counter = CountingExecutor(gw.executor)
         gw.executor = counter

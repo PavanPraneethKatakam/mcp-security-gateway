@@ -21,7 +21,7 @@ from app.gateway.factory import build_gateway
 from app.mcp.schemas import ApprovalStatus, Decision, HistoryEntry
 from app.security.anomaly_detector import AnomalyModel, FeatureExtractor, sequence_to_history
 from app.security.prompt_injection import PromptInjectionDetector
-from tests.conftest import ANOMALY_MODEL_PRESENT, make_request
+from tests.conftest import ANOMALY_MODEL_PRESENT, approval_test_policy, make_request
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -49,9 +49,10 @@ def held_request(session: str = "held-session", request_id: str = "held-1"):
 
 
 @pytest.fixture
-def counted(gateway):
-    gateway.executor = CountingExecutor(gateway.executor)
-    return gateway
+def counted(tmp_path, sandbox):
+    gw = build_gateway(events_db=tmp_path / "events.db", detection_mode="rules", policy=approval_test_policy())
+    gw.executor = CountingExecutor(gw.executor)
+    return gw
 
 
 async def hold(gw, **kw):
