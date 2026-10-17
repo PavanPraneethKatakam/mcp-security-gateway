@@ -439,7 +439,7 @@ class PromptInjectionDetector:
 
     # ------------------------------------------------------------- ML with cache
     def _ml_probabilities(self, segments: list[str]) -> list[float]:
-        keys = [hashlib.sha256(seg.encode()).hexdigest() for seg in segments]
+        keys = [hashlib.sha256(seg.encode("utf-8", "surrogatepass")).hexdigest() for seg in segments]
         probs: dict[str, float] = {}
         missing: list[tuple[str, str]] = []
         with self._cache_lock:
@@ -507,24 +507,33 @@ class PromptInjectionDetector:
             seg_owner.append(owned)
             all_segments.extend(s for _, s in owned)
 
-        ml_probs: list[float] | None = None
+        # One batch; if it fails, retry text by text so one bad input cannot switch ML off for its neighbours.
+        per_text: list[list[float] | None] = [None] * len(texts)
         if use_ml and all_segments:
             try:
-                ml_probs = self._ml_probabilities(all_segments)
+                probs = self._ml_probabilities(all_segments)
+                offset = 0
+                for i, owned in enumerate(seg_owner):
+                    per_text[i] = probs[offset:offset + len(owned)]
+                    offset += len(owned)
             except Exception as exc:
-                logger.warning("Prompt injection model prediction failed: %s", exc)
-                ml_probs = None
+                logger.warning("Prompt injection model prediction failed for a batch; retrying per text: %s", exc)
+                for i, owned in enumerate(seg_owner):
+                    if not owned:
+                        continue
+                    try:
+                        per_text[i] = self._ml_probabilities([seg for _, seg in owned])
+                    except Exception as exc_one:
+                        logger.warning("Prompt injection model prediction failed: %s", exc_one)
 
-        offset = 0
         for i, c in enumerate(canon):
             owned = seg_owner[i]
-            seg_probs = ml_probs[offset:offset + len(owned)] if ml_probs is not None else []
-            offset += len(owned)
+            seg_probs = per_text[i] or []
             if c is None:
                 continue
             rule_score, rule_reasons = self._rule_score(c)
             obfuscation = sorted(c.obfuscation)
-            if ml_probs is not None and seg_probs:
+            if seg_probs:
                 j = max(range(len(seg_probs)), key=seg_probs.__getitem__)
                 ml_score, kind = seg_probs[j], owned[j][0]
                 where = "" if kind == "canonical" else f" ({kind})"

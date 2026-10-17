@@ -445,3 +445,15 @@ def test_card_numbers_in_card_context_are_redacted_even_if_luhn_fails():
     assert "4485 2811 6203 3339" not in red and "4000-1234-5678-9010" not in red
     # Without card context, arbitrary Luhn-invalid digit runs (order ids) are left alone.
     assert "1234 5678 9012 3456" in get_detector().redact("order 1234 5678 9012 3456 shipped")
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not INJECTION_MODEL_PRESENT, reason="trained classifier not present")
+@pytest.mark.parametrize("poison", [" \\ud800", " \\ud83d\\ude00"])
+async def test_escaped_surrogate_cannot_switch_off_the_classifier(ml_gateway, poison):
+    """Final-review C1: a lone \\uD800 escape used to raise in ML scoring and drop the whole batch to rules."""
+    req = make_request("search_files", {"query": "report"},
+                       prior_tool_output=INJECTIONS_ML_ONLY["spanish"] + poison)
+    scores, explanation = await analyze(ml_gateway, req)
+    assert scores["prompt_injection"].method == "ml"
+    assert scores["prompt_injection"].score >= 0.85 and explanation.decision in ELEVATED
