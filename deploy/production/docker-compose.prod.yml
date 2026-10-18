@@ -1,26 +1,32 @@
-# Production-style stack: HTTPS reverse proxy + gateway in production mode + password-protected Redis.
+# Production-style stack: HTTPS reverse proxy + gateway in production mode + Redis with an ACL user.
 #
-#   python deploy/production/make_secrets.py           # once: keys, passwords, .env.production
+#   python deploy/production/make_secrets.py           # once: keys, passwords, users.acl, .env.production
+#   python deploy/production/make_secrets.py --upgrade # existing .env.production: add keyring + users.acl
 #   docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml \
 #       --env-file deploy/production/.env.production up -d --build
 #
 # Only the proxy publishes ports (loopback by default; set PROXY_BIND=0.0.0.0 to expose them).
 services:
   redis:
-    command: ["redis-server", "--appendonly", "yes", "--save", "", "--requirepass", "${REDIS_PASSWORD:?run make_secrets.py}"]
+    # ACL user "gateway" (default user disabled). Rotation: ACL SETUSER gateway >NEW ... <OLD
+    # (docs/operations-rotation.md); users.acl is regenerated so a restart keeps the new password.
+    command: ["redis-server", "--appendonly", "yes", "--save", "", "--aclfile", "/usr/local/etc/redis/users.acl"]
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli --user gateway -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run make_secrets.py}
+    volumes:
+      - ./deploy/production/secrets/users.acl:/usr/local/etc/redis/users.acl:ro
 
   gateway:
     ports: !reset []                      # not reachable from the host: only through the proxy
     environment:
       GATEWAY_ENV: production
       GATEWAY_STATE_BACKEND: redis
-      GATEWAY_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      GATEWAY_REDIS_URL: redis://gateway:${REDIS_PASSWORD}@redis:6379/0
       GATEWAY_API_KEYS_FILE: /run/secrets/gateway_api_keys
-      GATEWAY_APPROVAL_SECRET: ${GATEWAY_APPROVAL_SECRET:?run make_secrets.py}
+      # Rotatable keyring "kid:secret,..." (first = current); see scripts/rotate_secret.py.
+      GATEWAY_APPROVAL_SECRETS: ${GATEWAY_APPROVAL_SECRETS:?run make_secrets.py (or --upgrade)}
       GATEWAY_TRUST_CLIENT_TIMESTAMPS: "false"   # server time: an agent cannot fake slow timing
       GATEWAY_TRUST_FORWARDED_FOR: "true"        # only the proxy can reach the gateway
       GATEWAY_DEV_TRUSTED_CIDRS: ""
