@@ -69,6 +69,7 @@ def chain_step(table: str, prev: str, row: dict[str, Any]) -> str:
 class EventStore:
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = db_path
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=10.0,
                                      isolation_level=None)   # explicit transactions only
         self._conn.execute("PRAGMA busy_timeout=10000")
