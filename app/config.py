@@ -256,6 +256,10 @@ class ApprovalsSpec(_Strict):
     #   revalidate  — re-run the full analysis under the new policy and execute only if it still
     #                 does not BLOCK
     on_policy_change: Literal["reject", "revalidate"] = "reject"
+    # Separation of duties: "oidc" = active when console sign-in is OIDC, "always", or "off".
+    separation_of_duties: Literal["oidc", "always", "off"] = "oidc"
+    forbid_self_approval: bool = True
+    two_person_tools: list[str] = Field(default_factory=list)
 
 
 class LimitsSpec(_Strict):
@@ -472,6 +476,9 @@ class PolicySchema(_Strict):
             raise ValueError("override 'pii_exfiltration' floor must be >= approval threshold")
         if self.unknown_tool_risk < t["approval"]:
             raise ValueError("unknown_tool_risk must be >= approval threshold (unknown tools fail closed)")
+        for tool in self.approvals.two_person_tools:
+            if tool not in tools:
+                raise ValueError(f"approvals.two_person_tools: unknown tool {tool!r}")
 
         for agent in agents.values():
             unknown = set(agent.allowed_tools) - set(tools)

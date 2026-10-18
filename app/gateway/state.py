@@ -34,6 +34,8 @@ from app.mcp.schemas import ApprovalRecord, ApprovalStatus, HistoryEntry
 from app.security.base import SessionState
 
 SessionUpdate = Callable[[SessionState], None]
+ApprovalCheck = Callable[[ApprovalRecord], bool]          # guard / update_pending: True = proceed / persist
+ApprovalMutation = Callable[[ApprovalRecord], Any]
 
 
 def session_to_json(state: SessionState) -> str:
@@ -82,9 +84,16 @@ class StateStore(ABC):
     @abstractmethod
     def transition(self, approval_id: str, to_status: ApprovalStatus, *, now: float,
                    decided_by: str | None = None, note: str | None = None,
-                   resolution: str | None = None, extra: dict[str, Any] | None = None) -> bool:
+                   resolution: str | None = None, extra: dict[str, Any] | None = None,
+                   guard: ApprovalCheck | None = None, mutate: ApprovalMutation | None = None) -> bool:
         """Atomic compare-and-set PENDING -> ``to_status``. Returns False if the approval was not
-        PENDING (already resolved/expired) or, for APPROVED, if it had already expired."""
+        PENDING (already resolved/expired), for APPROVED if it had already expired, or if ``guard``
+        returns False for the stored record. ``mutate`` changes the record in the same atomic step."""
+
+    @abstractmethod
+    def update_pending(self, approval_id: str, fn: ApprovalCheck) -> bool:
+        """Atomically load a PENDING approval, call ``fn(rec)`` and persist the record only if it
+        returns True. Returns False when the record is missing, not PENDING, or ``fn`` declined."""
 
     @abstractmethod
     def update_approval_result(self, approval_id: str, **fields: Any) -> None:
@@ -193,17 +202,35 @@ class InMemoryStateStore(StateStore):
 
     def transition(self, approval_id: str, to_status: ApprovalStatus, *, now: float,
                    decided_by: str | None = None, note: str | None = None,
-                   resolution: str | None = None, extra: dict[str, Any] | None = None) -> bool:
+                   resolution: str | None = None, extra: dict[str, Any] | None = None,
+                   guard: ApprovalCheck | None = None, mutate: ApprovalMutation | None = None) -> bool:
         with self._lock:
             rec = self._approvals.get(approval_id)
             if rec is None or rec.status != ApprovalStatus.PENDING:
                 return False
             if to_status == ApprovalStatus.APPROVED and now >= rec.expires_at:
                 return False
+            if guard is not None and not guard(rec.model_copy(deep=True)):
+                return False
+            rec = rec.model_copy(deep=True)
             rec.status, rec.decided_at, rec.decided_by = to_status, now, decided_by
             rec.note, rec.resolution = note, resolution
             for k, v in (extra or {}).items():
                 setattr(rec, k, v)
+            if mutate is not None:
+                mutate(rec)
+            self._approvals[approval_id] = rec
+            return True
+
+    def update_pending(self, approval_id: str, fn: ApprovalCheck) -> bool:
+        with self._lock:
+            rec = self._approvals.get(approval_id)
+            if rec is None or rec.status != ApprovalStatus.PENDING:
+                return False
+            work = rec.model_copy(deep=True)                # fn may decline after partial edits
+            if not fn(work):
+                return False
+            self._approvals[approval_id] = work
             return True
 
     def update_approval_result(self, approval_id: str, **fields: Any) -> None:
@@ -331,7 +358,8 @@ class SQLiteStateStore(StateStore):
 
     def transition(self, approval_id: str, to_status: ApprovalStatus, *, now: float,
                    decided_by: str | None = None, note: str | None = None,
-                   resolution: str | None = None, extra: dict[str, Any] | None = None) -> bool:
+                   resolution: str | None = None, extra: dict[str, Any] | None = None,
+                   guard: ApprovalCheck | None = None, mutate: ApprovalMutation | None = None) -> bool:
         with self._tx() as c:
             row = c.execute("SELECT body FROM approvals WHERE approval_id=? AND status=?",
                             (approval_id, ApprovalStatus.PENDING.value)).fetchone()
@@ -340,12 +368,29 @@ class SQLiteStateStore(StateStore):
             rec = ApprovalRecord.model_validate_json(row[0])
             if to_status == ApprovalStatus.APPROVED and now >= rec.expires_at:
                 return False
+            if guard is not None and not guard(rec):
+                return False
             rec.status, rec.decided_at, rec.decided_by = to_status, now, decided_by
             rec.note, rec.resolution = note, resolution
             for k, v in (extra or {}).items():
                 setattr(rec, k, v)
+            if mutate is not None:
+                mutate(rec)
             cur = c.execute("UPDATE approvals SET status=?, body=? WHERE approval_id=? AND status=?",
                             (to_status.value, rec.model_dump_json(), approval_id, ApprovalStatus.PENDING.value))
+            return cur.rowcount == 1
+
+    def update_pending(self, approval_id: str, fn: ApprovalCheck) -> bool:
+        with self._tx() as c:
+            row = c.execute("SELECT body FROM approvals WHERE approval_id=? AND status=?",
+                            (approval_id, ApprovalStatus.PENDING.value)).fetchone()
+            if row is None:
+                return False
+            rec = ApprovalRecord.model_validate_json(row[0])
+            if not fn(rec):
+                return False
+            cur = c.execute("UPDATE approvals SET body=? WHERE approval_id=? AND status=?",
+                            (rec.model_dump_json(), approval_id, ApprovalStatus.PENDING.value))
             return cur.rowcount == 1
 
     def update_approval_result(self, approval_id: str, **fields: Any) -> None:
@@ -466,7 +511,8 @@ class RedisStateStore(StateStore):
 
     def transition(self, approval_id: str, to_status: ApprovalStatus, *, now: float,
                    decided_by: str | None = None, note: str | None = None,
-                   resolution: str | None = None, extra: dict[str, Any] | None = None) -> bool:
+                   resolution: str | None = None, extra: dict[str, Any] | None = None,
+                   guard: ApprovalCheck | None = None, mutate: ApprovalMutation | None = None) -> bool:
         k = self._k("approval", approval_id)
 
         def tx(pipe: Any) -> bool:
@@ -478,10 +524,30 @@ class RedisStateStore(StateStore):
                 return False
             if to_status == ApprovalStatus.APPROVED and now >= rec.expires_at:
                 return False
+            if guard is not None and not guard(rec):
+                return False
             rec.status, rec.decided_at, rec.decided_by = to_status, now, decided_by
             rec.note, rec.resolution = note, resolution
             for key, v in (extra or {}).items():
                 setattr(rec, key, v)
+            if mutate is not None:
+                mutate(rec)
+            pipe.multi()
+            pipe.set(k, rec.model_dump_json())
+            return True
+
+        return self._atomic([k], tx)
+
+    def update_pending(self, approval_id: str, fn: ApprovalCheck) -> bool:
+        k = self._k("approval", approval_id)
+
+        def tx(pipe: Any) -> bool:
+            raw = pipe.get(k)
+            if raw is None:
+                return False
+            rec = ApprovalRecord.model_validate_json(raw)
+            if rec.status != ApprovalStatus.PENDING or not fn(rec):
+                return False
             pipe.multi()
             pipe.set(k, rec.model_dump_json())
             return True

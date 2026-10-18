@@ -101,3 +101,51 @@ def test_identity_policy_is_strict():
     raw["identity"] = {"oidc": {"unknown_key": 1}}
     with pytest.raises(ValueError):
         Policy.from_mapping(raw)
+
+
+@pytest.fixture
+def sod_gateway(oidc_client, idp, sandbox):
+    """The app's gateway with OIDC-enabled settings and a policy that holds the test webhook call."""
+    from tests.integration.test_separation_of_duties import sod_policy
+
+    g = app.state.gateway
+    original = (g.policy, g.settings)
+    g.settings = g.settings.model_copy(update={"oidc_issuer": idp.issuer, "oidc_audience": idp.audience})
+
+    def use(two_person: tuple[str, ...]) -> None:
+        g.policy = sod_policy(mode="oidc", two_person=two_person)
+
+    yield use
+    g.policy, g.settings = original
+
+
+def _hold_as(client, token: str) -> str:
+    from tests.security.test_approval_security import held_request
+
+    call = held_request(request_id="api-held-1").model_dump(mode="json")
+    r = client.post("/tool-call", headers=bearer(token), json=call)
+    assert r.status_code == 200, r.text
+    assert r.json()["decision"] == "HUMAN_APPROVAL_REQUIRED", r.json()["reasons"]
+    return r.json()["approval_id"]
+
+
+def test_api_separation_of_duties_one_person_tool(oidc_client, idp, sod_gateway):
+    sod_gateway(())
+    alice = idp.mint(sub="alice", email="alice@example.com")
+    bob = idp.mint(sub="bob", email="bob@example.com")
+    aid = _hold_as(oidc_client, alice)
+    r = oidc_client.post(f"/approvals/{aid}/approve", headers=bearer(alice), json={})
+    assert r.status_code == 403 and "submitter" in r.json()["detail"]
+    r = oidc_client.post(f"/approvals/{aid}/approve", headers=bearer(OPERATOR_KEY), json={})
+    assert r.status_code == 403 and "signed-in person" in r.json()["detail"]
+    r = oidc_client.post(f"/approvals/{aid}/approve", headers=bearer(bob), json={})
+    assert r.status_code == 200 and r.json()["status"] == "APPROVED", r.text
+    assert [a["principal"] for a in r.json()["approvals"]] == ["bob@example.com"]
+
+
+def test_api_two_person_tool_records_a_partial_approval(oidc_client, idp, sod_gateway):
+    sod_gateway(("http_request",))
+    aid = _hold_as(oidc_client, idp.mint(sub="alice", email="alice@example.com"))
+    r = oidc_client.post(f"/approvals/{aid}/approve", headers=bearer(idp.mint(sub="bob", email="bob@example.com")),
+                         json={})
+    assert r.status_code == 200 and r.json()["status"] == "PENDING" and len(r.json()["approvals"]) == 1

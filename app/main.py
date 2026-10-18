@@ -274,7 +274,8 @@ async def health(request: Request, principal: Principal = require(*VIEWER)) -> d
 @app.post("/tool-call", response_model=GatewayResponse)
 async def tool_call(request: Request, call: ToolCallRequest,
                     principal: Principal = require(*SUBMITTER, limit="tool_call")) -> GatewayResponse:
-    return await gw(request).handle(_bind_agent(principal, call), submitted_by=principal.name)
+    return await gw(request).handle(_bind_agent(principal, call), submitted_by=principal.name,
+                                    submitter_ids=principal.identities)
 
 
 @app.post("/evaluate")
@@ -384,12 +385,20 @@ async def list_approvals(request: Request, status: ApprovalStatus | None = None,
 
 async def _resolve(request: Request, approval_id: str, approve: bool, body: ApprovalDecisionBody,
                    principal: Principal) -> dict[str, Any]:
+    ident = gw(request).policy.identity.get("oidc", {})
+    if (request.app.state.auth.oidc is not None and ident.get("require_for_approvals", True)
+            and principal.via != "oidc"):
+        metrics.record_security("authz_failure")
+        gw(request).store.audit("authz_failure", principal=principal.name, role=principal.role,
+                                path=request.url.path, method=request.method, reason="approvals require OIDC")
+        raise HTTPException(403, "approvals require a signed-in person (OIDC)")
     note = body.note
     if body.reviewer and body.reviewer != principal.name:
         note = f"[label: {body.reviewer}] {note or ''}".strip()
     try:
         item = await gw(request).resolve_approval(approval_id, approve, principal.name, note,
-                                                  expected_request_hash=body.request_hash)
+                                                  expected_request_hash=body.request_hash,
+                                                  reviewer_ids=principal.identities)
     except ApprovalError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     return item.model_dump(mode="json")
