@@ -61,8 +61,9 @@ _jobs: dict[str, TrainJob] = {}
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    app.state.auth = Authenticator(settings)          # fails closed on bad/missing production keys
     app.state.gateway = build_gateway()
+    # Fails closed on bad/missing production keys; key-file reloads and expiry warnings go to the audit log.
+    app.state.auth = Authenticator(settings, policy=app.state.gateway.policy, audit=app.state.gateway.store.audit)
     audit_logger.info("api started", extra={"event": {
         "auth_mode": app.state.auth.mode, "keys": len(app.state.auth.keys),
         "policy_version": app.state.gateway.policy.policy_version,
