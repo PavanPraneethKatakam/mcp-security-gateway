@@ -37,6 +37,12 @@ class Thresholds:
     resolve_after: float = 600.0
     reminder_after: float = 86400.0
     credential_repeat: float = 86400.0
+    vm_left_running_after: float = 43200.0
+    down_grace: float = 600.0
+    down_failures: int = 2
+
+    def reminder_for(self, key: str) -> float:
+        return self.vm_left_running_after if key == "vm_left_running" else self.reminder_after
 
 
 @dataclass(frozen=True)
@@ -169,7 +175,7 @@ class IncidentBook:
                     notices.append(Notice("started", inc["key"], inc["detail"], inc["dedupe"]))
             elif quiet:
                 notices.append(Notice("resolved", inc["key"], inc["detail"], inc["dedupe"]))
-            elif now - (inc["reminded_at"] or inc["started_at"]) > self.t.reminder_after:
+            elif now - (inc["reminded_at"] or inc["started_at"]) > self.t.reminder_for(inc["key"]):
                 notices.append(Notice("reminder", inc["key"], inc["detail"], inc["dedupe"]))
         self._save()
         return notices
@@ -187,6 +193,12 @@ class IncidentBook:
         elif notice.kind == "reminder":
             inc["reminded_at"] = now
         self._save()
+
+    def clear(self, key: str) -> None:
+        """Treat ``key`` as no longer active right away (resolved at the next ``update`` if announced)."""
+        for inc in self.state["incidents"].values():
+            if inc["key"] == key:
+                inc["last_seen"] = float("-inf")
 
     def active(self) -> list[str]:
         return sorted(self.state["incidents"])

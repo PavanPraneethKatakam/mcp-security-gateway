@@ -1,0 +1,4 @@
+# Azure Function package for the outside watcher (deploy/azure/watcher-deploy.sh copies app/ops into it).
+azure-functions
+httpx>=0.27
+pydantic>=2.7
