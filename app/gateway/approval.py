@@ -24,6 +24,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.config import Policy
+from app.gateway.keyring import DEFAULT_KID, Keyring
 from app.gateway.state import StateStore
 from app.mcp.schemas import ApprovalRecord, ApprovalStatus, ToolCallRequest
 
@@ -47,19 +48,26 @@ def canonical_request(req: ToolCallRequest) -> str:
 
 
 class ApprovalManager:
-    def __init__(self, state: StateStore, ttl_seconds: float, secret: str,
+    def __init__(self, state: StateStore, ttl_seconds: float, secret: "Keyring | str",
                  audit: AuditHook | None = None) -> None:
         self.state = state
         self.ttl = float(ttl_seconds)
-        self._key = hashlib.sha256(("approval-hmac:" + secret).encode()).digest()
+        self.keyring = Keyring.coerce(secret)
         self._audit = audit or (lambda *a, **k: None)
 
     # ------------------------------------------------------------------ hashing
-    def request_hash(self, req: ToolCallRequest) -> str:
-        return hmac.new(self._key, canonical_request(req).encode(), hashlib.sha256).hexdigest()
+    def request_hash(self, req: ToolCallRequest, kid: str | None = None) -> str:
+        key = self.keyring.hmac_key(kid or self.keyring.current_kid)
+        if key is None:
+            raise ApprovalError(f"approval key {kid!r} is not in the keyring", 409, "unknown_key")
+        return hmac.new(key, canonical_request(req).encode(), hashlib.sha256).hexdigest()
 
-    def verify_hash(self, req: ToolCallRequest, expected: str) -> bool:
-        return hmac.compare_digest(self.request_hash(req), expected)
+    def verify_hash(self, req: ToolCallRequest, expected: str, kid: str | None = None) -> bool:
+        key = self.keyring.hmac_key(kid or DEFAULT_KID)
+        if key is None:
+            return False                                 # retired key: fail closed
+        actual = hmac.new(key, canonical_request(req).encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(actual, expected)
 
     # ------------------------------------------------------------------ create
     def create(self, *, event_id: str, request: ToolCallRequest, redacted_params: dict[str, Any],
@@ -68,6 +76,7 @@ class ApprovalManager:
         now = time.time() if now is None else now
         record = ApprovalRecord(
             event_id=event_id, request_id=request.request_id or "", request_hash=self.request_hash(request),
+            key_id=self.keyring.current_kid,
             agent_id=request.agent_id, session_id=request.context.session_id, tool=request.tool,
             parameters=redacted_params, risk_score=risk_score, reasons=list(reasons),
             analyzer_scores=dict(scores or {}), policy_version=policy.policy_version,

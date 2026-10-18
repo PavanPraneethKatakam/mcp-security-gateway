@@ -470,7 +470,7 @@ class SecurityGateway:
                                 "policy_version_now": self.policy.policy_version}
         if raw is None:
             return "original request unavailable or undecryptable (fail closed)", info
-        if not self.approvals.verify_hash(raw, rec.request_hash):
+        if not self.approvals.verify_hash(raw, rec.request_hash, rec.key_id):
             return "request integrity check failed: held request does not match its approval record", info
         if expected_hash is not None and expected_hash != rec.request_hash:
             return "approval does not belong to the request the reviewer inspected (request_hash mismatch)", info

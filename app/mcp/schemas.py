@@ -125,6 +125,7 @@ class ApprovalRecord(BaseModel):
     event_id: str
     request_id: str
     request_hash: str                       # HMAC-SHA256 over the canonical original request
+    key_id: str | None = None               # approval keyring kid that signed request_hash (None = "default")
     agent_id: str | None
     session_id: str | None = None
     tool: str

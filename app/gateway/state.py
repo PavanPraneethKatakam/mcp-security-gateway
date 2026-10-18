@@ -18,8 +18,6 @@ as the approval is resolved or expires.
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import sqlite3
 import threading
@@ -29,17 +27,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 
+from app.gateway.keyring import Keyring
 from app.mcp.schemas import ApprovalRecord, ApprovalStatus, HistoryEntry
 from app.security.base import SessionState
 
 SessionUpdate = Callable[[SessionState], None]
-
-
-def _fernet(secret: str) -> Fernet:
-    key = base64.urlsafe_b64encode(hashlib.sha256(("approval-store:" + secret).encode()).digest())
-    return Fernet(key)
 
 
 def session_to_json(state: SessionState) -> str:
@@ -62,8 +56,9 @@ class StateStore(ABC):
     backend: str = "abstract"
     shared: bool = False
 
-    def __init__(self, secret: str) -> None:
-        self._crypto = _fernet(secret)
+    def __init__(self, secret: "Keyring | str") -> None:
+        # MultiFernet encrypts with the current key and decrypts with any key in the ring.
+        self._crypto = Keyring.coerce(secret).multifernet()
 
     # ---------------------------------------------------------------- sessions
     @abstractmethod
@@ -160,7 +155,7 @@ class InMemoryStateStore(StateStore):
     backend = "memory"
     shared = False
 
-    def __init__(self, secret: str) -> None:
+    def __init__(self, secret: "Keyring | str") -> None:
         super().__init__(secret)
         self._lock = threading.RLock()
         self._sessions: dict[str, str] = {}
@@ -270,7 +265,7 @@ class SQLiteStateStore(StateStore):
         "CREATE TABLE IF NOT EXISTS buckets (bucket TEXT PRIMARY KEY, tokens REAL NOT NULL, updated REAL NOT NULL)",
     )
 
-    def __init__(self, path: Path, secret: str) -> None:
+    def __init__(self, path: Path, secret: "Keyring | str") -> None:
         super().__init__(secret)
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -407,7 +402,7 @@ class RedisStateStore(StateStore):
     shared = True
     MAX_RETRIES = 64
 
-    def __init__(self, url: str, secret: str, prefix: str = "mcpgw", client: Any = None) -> None:
+    def __init__(self, url: str, secret: "Keyring | str", prefix: str = "mcpgw", client: Any = None) -> None:
         super().__init__(secret)
         import redis
 
@@ -547,7 +542,7 @@ class RedisStateStore(StateStore):
         self.r.delete(self._k("approvals"))
 
 
-def build_state_store(backend: str, path: Path, secret: str, production: bool,
+def build_state_store(backend: str, path: Path, secret: "Keyring | str", production: bool,
                       redis_url: str | None = None, redis_prefix: str = "mcpgw") -> StateStore:
     """Create the configured store. Production refuses the single-process in-memory backend."""
     if backend == "sqlite":

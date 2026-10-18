@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     # HMAC key binding approval records to the exact request. Must be shared by all replicas in
     # production; in development a random per-process key is generated when unset.
     approval_secret: str | None = None
+    # Rotatable approval keyring "kid:secret,kid:secret" (first = current). Overrides approval_secret.
+    approval_secrets: str | None = None
+    # Start even if pending approvals use a key that is no longer in the keyring (they then fail closed).
+    approval_allow_orphaned: bool = False
 
     # ---- ML inference / performance
     injection_cache_size: int = 2048                      # LRU cache of text -> score (0 disables)
