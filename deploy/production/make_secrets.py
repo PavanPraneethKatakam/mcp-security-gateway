@@ -2,6 +2,8 @@
 
     python deploy/production/make_secrets.py [--console-user operator]
     python deploy/production/make_secrets.py --upgrade   # existing deployment: add the keyring + users.acl
+    python deploy/production/make_secrets.py --oidc      # OIDC overlay: oauth2-proxy client/cookie secrets
+    python deploy/production/make_secrets.py --keycloak  # OIDC overlay + the local Keycloak test realm
 
 Writes, under deploy/production/:
   secrets/api_keys.json   key DIGESTS only (SHA-256), mounted into the gateway as a Docker secret (mode 644)
@@ -22,6 +24,7 @@ bcrypt by Caddy itself (docker run caddy hash-password), so no hashing library i
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -81,16 +84,67 @@ def upgrade(sdir: Path, env_path: Path) -> None:
     print(f"upgraded {env_path} (approval keyring) and wrote {sdir / 'users.acl'}")
 
 
+def oidc(sdir: Path, env_path: Path, keycloak: bool) -> None:
+    """Secrets for docker-compose.oidc.yml, added to an existing .env.production (other secrets are kept).
+
+    --oidc: the cookie secret (OAUTH2_PROXY_COOKIE_SECRET) and an empty secrets/oidc_client_secret to fill
+    with the client secret from your IdP. --keycloak: also a test realm with generated user passwords, its
+    client secret, and OIDC_ISSUER / OIDC_CLIENT_ID pointing at the Keycloak container."""
+    if not env_path.exists():
+        raise SystemExit(f"{env_path} does not exist; run without --oidc/--keycloak first")
+    env = read_env(env_path)
+    env.setdefault("OAUTH2_PROXY_COOKIE_SECRET", base64.urlsafe_b64encode(os.urandom(32)).decode())
+    client_secret_file = sdir / "oidc_client_secret"
+    if keycloak:
+        client_secret = secrets.token_urlsafe(32)
+        passwords = {u: secrets.token_urlsafe(12) for u in ("alice", "bob", "vic")}
+        env.setdefault("KEYCLOAK_ADMIN_PASSWORD", secrets.token_urlsafe(18))
+        env["OIDC_ISSUER"] = "http://keycloak:8081/realms/gateway"
+        env["OIDC_CLIENT_ID"] = "gateway-console"
+        realm = json.loads((HERE / "keycloak" / "realm-gateway.json").read_text())
+        realm.pop("_comment", None)
+        text = json.dumps(realm, indent=2).replace("${CLIENT_SECRET}", client_secret)
+        for user, pw in passwords.items():
+            text = text.replace("${PASSWORD_" + user.upper() + "}", pw)
+        kdir = sdir / "keycloak"
+        kdir.mkdir(mode=0o700, exist_ok=True)
+        (kdir / "realm-gateway.json").write_text(text)
+        # Read by the keycloak container user; holds test-realm passwords only.
+        os.chmod(kdir / "realm-gateway.json", 0o644)
+        os.chmod(kdir, 0o755)
+        client_secret_file.write_text(client_secret)
+        creds = sdir / "credentials.txt"
+        with creds.open("a") as f:
+            f.write("keycloak test realm (http://keycloak:8081/realms/gateway): "
+                    + ", ".join(f"{u} / {pw}" for u, pw in passwords.items())
+                    + f"; admin console: admin / {env['KEYCLOAK_ADMIN_PASSWORD']}\n")
+        os.chmod(creds, 0o600)
+    elif not client_secret_file.exists():
+        client_secret_file.write_text("")
+    # Docker secret bind mount read by oauth2-proxy (non-root in its image).
+    os.chmod(client_secret_file, 0o644)
+    write_env(env_path, env)
+    print(f"updated {env_path}" + (f", wrote {sdir / 'keycloak' / 'realm-gateway.json'} and "
+                                   f"{client_secret_file} (passwords in credentials.txt)" if keycloak else
+                                   f"; put your IdP client secret in {client_secret_file} and set OIDC_ISSUER / "
+                                   "OIDC_CLIENT_ID in .env.production"))
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--console-user", default="operator")
     p.add_argument("--force", action="store_true", help="overwrite existing secrets")
     p.add_argument("--upgrade", action="store_true", help="add the keyring and users.acl to an existing deployment")
+    p.add_argument("--oidc", action="store_true", help="add the OIDC overlay secrets to an existing deployment")
+    p.add_argument("--keycloak", action="store_true", help="--oidc plus the local Keycloak test realm")
     args = p.parse_args()
     sdir = HERE / "secrets"
     env_path = HERE / ".env.production"
     if args.upgrade:
         upgrade(sdir, env_path)
+        return
+    if args.oidc or args.keycloak:
+        oidc(sdir, env_path, keycloak=args.keycloak)
         return
     if env_path.exists() and not args.force:
         raise SystemExit(f"{env_path} exists; pass --force to rotate every secret")

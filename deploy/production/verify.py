@@ -5,6 +5,11 @@
         --env-file deploy/production/.env.production up -d --build
     python deploy/production/verify.py
 
+OIDC overlay (docker-compose.oidc.yml with --profile keycloak, after make_secrets.py --keycloak):
+
+    python deploy/production/verify.py --oidc       # writes reports/identity_check_run.{json,md}
+
+ID tokens for the test users come from the Keycloak test realm's password grant (enabled on the test client only).
 Every row is an HTTP request against the proxy (TLS, self-signed internal CA -> certificate verification is
 disabled for this local check only). Credentials come from secrets/credentials.txt and are never printed.
 Finally the container logs are scanned for every credential value.
@@ -19,6 +24,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from base64 import b64encode
 from pathlib import Path
@@ -161,5 +167,90 @@ def main() -> None:
     sys.exit(0 if passed == len(rows) else 1)
 
 
+KEYCLOAK = os.environ.get("VERIFY_KEYCLOAK_URL", "http://127.0.0.1:8081").rstrip("/")
+
+
+def keycloak_creds() -> dict[str, str]:
+    line = next(ln for ln in (HERE / "secrets" / "credentials.txt").read_text().splitlines()
+                if ln.startswith("keycloak test realm"))
+    pairs = line.split(": ", 1)[1].split("; admin console")[0]
+    return {u.strip(): pw.strip() for u, pw in (p.split(" / ") for p in pairs.split(", "))}
+
+
+def id_token(user: str, password: str) -> str:
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "gateway-console",
+                                   "client_secret": (HERE / "secrets" / "oidc_client_secret").read_text().strip(),
+                                   "username": user, "password": password, "scope": "openid email profile"}).encode()
+    r = urllib.request.Request(f"{KEYCLOAK}/realms/gateway/protocol/openid-connect/token", data=form, method="POST")
+    with urllib.request.urlopen(r, timeout=30) as resp:
+        return json.loads(resp.read())["id_token"]
+
+
+def write_report(rows: list[dict], name: str, title: str, intro: str) -> None:
+    out = ROOT / "reports"
+    passed = sum(r["ok"] for r in rows)
+    (out / f"{name}.json").write_text(json.dumps({"checks": rows, "passed": passed, "total": len(rows),
+                                                  "generated_at": time.time()}, indent=2) + "\n")
+    md = [f"# {title}", "", intro, "", f"**{passed}/{len(rows)} checks passed.**", "",
+          "| Check | Expected | Observed | OK |", "|---|---|---|---|"]
+    md += [f"| {r['check']} | {r['expected']} | {r['status']} | {'yes' if r['ok'] else '**NO**'} |" for r in rows]
+    (out / f"{name}.md").write_text("\n".join(md) + "\n")
+    print(f"{passed}/{len(rows)} checks passed -> reports/{name}.md")
+    sys.exit(0 if passed == len(rows) else 1)
+
+
+def main_oidc() -> None:
+    """Checks for the OIDC overlay: per-person sign-in, roles from groups, separation of duties."""
+    _, _, keys = creds()
+    users = keycloak_creds()
+    alice, bob, vic = (id_token(u, users[u]) for u in ("alice", "bob", "vic"))
+    rows: list[dict] = []
+
+    def check(name: str, expect: int, status: int) -> None:
+        rows.append({"check": name, "expected": expect, "status": status, "ok": status == expect})
+
+    check("api: alice (operators) GET /approvals", 200, req("GET", API + "/approvals", bearer=alice)[0])
+    check("api: vic (viewers) GET /events", 200, req("GET", API + "/events", bearer=vic)[0])
+    check("api: vic (viewers) approve", 403, req("POST", API + "/approvals/x/approve", bearer=vic, body={})[0])
+    head, payload, _sig = alice.split(".")
+    check("api: alice token with forged signature", 401,
+          req("GET", API + "/events", bearer=f"{head}.{payload}.{_sig[::-1]}")[0])
+    check("api: operator API key approve (approvals require OIDC)", 403,
+          req("POST", API + "/approvals/x/approve", bearer=keys["console-operator"], body={})[0])
+
+    status, _, body = req("POST", API + "/tool-call", bearer=alice, body=HOLD | {"request_id": f"oidc-{time.time()}"})
+    held = json.loads(body) if status == 200 else {}
+    rows.append({"check": "api: call submitted by alice is held", "expected": "HUMAN_APPROVAL_REQUIRED",
+                 "status": held.get("decision", status), "ok": held.get("decision") == "HUMAN_APPROVAL_REQUIRED"})
+    aid = held.get("approval_id") or "missing"
+    check("api: alice approves her own call", 403, req("POST", f"{API}/approvals/{aid}/approve", bearer=alice, body={})[0])
+    status, _, body = req("POST", f"{API}/approvals/{aid}/approve", bearer=bob, body={})
+    rec = json.loads(body) if status == 200 else {}
+    rows.append({"check": "api: bob approves (APPROVED, or PENDING with 1 approval for a two-person tool)",
+                 "expected": "200 APPROVED|PENDING", "status": f"{status} {rec.get('status')}",
+                 "ok": status == 200 and rec.get("status") in ("APPROVED", "PENDING")
+                 and [a.get("principal") for a in rec.get("approvals", [])][:1] == ["bob@example.com"]})
+
+    status, headers, _ = req("GET", CON + "/ui/")
+    location = {k.lower(): v for k, v in headers.items()}.get("location", "")
+    rows.append({"check": "console: no session redirects to sign-in", "expected": "302 /oauth2/start",
+                 "status": f"{status} {location[:60]}", "ok": status == 302 and "/oauth2/start" in location})
+    check("console: /admin/reset", 403, req("POST", CON + "/admin/reset")[0])
+    check("console: client-supplied bearer token ignored (no session)", 302,
+          req("GET", CON + "/events", bearer=alice)[0])
+
+    time.sleep(1)
+    logs = subprocess.run(COMPOSE + ["logs", "--no-color"], cwd=ROOT, capture_output=True, text=True).stdout
+    leaked = [t for t in (alice, bob, vic, *users.values()) if t in logs]
+    rows.append({"check": f"tokens and test passwords in container logs ({len(logs.splitlines())} lines scanned)",
+                 "expected": 0, "status": len(leaked), "ok": not leaked})
+    write_report(rows, os.environ.get("VERIFY_REPORT", "identity_check_run"), "OIDC overlay check",
+                 "Generated by `python deploy/production/verify.py --oidc` against the running stack with the "
+                 "OIDC overlay and the Keycloak test realm. Tokens and passwords are never printed.")
+
+
 if __name__ == "__main__":
-    main()
+    if "--oidc" in sys.argv[1:]:
+        main_oidc()
+    else:
+        main()

@@ -116,7 +116,7 @@ With the shipped thresholds, exactly `0.30` is `ALLOW_AND_LOG`, `0.70` is `HUMAN
 
 ### Approvals (`app/gateway/approval.py`)
 
-`HUMAN_APPROVAL_REQUIRED` calls are held with TTL **900 s**. Each hold creates an immutable `ApprovalRecord` bound to the exact request by an HMAC (`request_hash`) and to the policy by `policy_version`/`policy_hash`; it exposes only **redacted** parameters, while the raw request is stored encrypted and deleted on resolution/expiry. Statuses `PENDING → APPROVED | DENIED | EXPIRED` change only through atomic compare-and-set transitions (no double approval, also across replicas). Approval **revalidates** before executing — hash, identity, manifest, policy version and a full re-analysis — and executes exactly once; denial never executes. Every step is audited. Details: [`docs/approval-security.md`](docs/approval-security.md).
+`HUMAN_APPROVAL_REQUIRED` calls are held with TTL **900 s**. Each hold creates an immutable `ApprovalRecord` bound to the exact request by an HMAC (`request_hash`) and to the policy by `policy_version`/`policy_hash`; it exposes only **redacted** parameters, while the raw request is stored encrypted and deleted on resolution/expiry. Statuses `PENDING → APPROVED | DENIED | EXPIRED` change only through atomic compare-and-set transitions (no double approval, also across replicas). With OIDC sign-in, separation of duties applies: no one approves or denies a call they submitted, and `shell_command`, `database_update` and `export_data` need two distinct approvers ([`docs/security-model.md`](docs/security-model.md) §3b). Approval **revalidates** before executing — hash, identity, manifest, policy version and a full re-analysis — and executes exactly once; denial never executes. Every step is audited. Details: [`docs/approval-security.md`](docs/approval-security.md).
 
 ### Argument policy (`app/security/argument_policy.py`, `app/security/sql_catalog.py`)
 
@@ -212,7 +212,10 @@ Copy `.env.example` to `.env` and adjust. Every setting is optional; defaults wo
 | `GATEWAY_DEV_LOCAL_ROLE` | Role of the development loopback principal: `admin` (default), `operator`, `viewer`, `none`. |
 | `GATEWAY_DEV_TRUSTED_CIDRS` | Development only: extra networks treated like loopback (e.g. Docker bridge). |
 | `GATEWAY_STATE_BACKEND` / `GATEWAY_STATE_DB_PATH` / `GATEWAY_REDIS_URL` | `memory` (default, single process), `sqlite` (shared file, one host) or `redis` (shared across hosts); production requires `sqlite` or `redis`. |
-| `GATEWAY_APPROVAL_SECRET` | HMAC/encryption secret for held requests (≥ 32 chars; required in production, shared by replicas). |
+| `GATEWAY_APPROVAL_SECRETS` | Rotatable approval keyring `kid:secret,kid:secret` (first = current, each ≥ 32 chars); required in production (or `GATEWAY_APPROVAL_SECRET`), shared by replicas. Rotate with `scripts/rotate_secret.py`. |
+| `GATEWAY_APPROVAL_SECRET` | Single approval secret (≥ 32 chars); used as keyring entry `default` when `GATEWAY_APPROVAL_SECRETS` is unset. |
+| `GATEWAY_APPROVAL_ALLOW_ORPHANED` | `false`: startup refuses pending approvals whose key was removed from the keyring. |
+| `GATEWAY_OIDC_ISSUER` / `GATEWAY_OIDC_AUDIENCE` / `GATEWAY_OIDC_JWKS_URI` | OIDC sign-in (enabled when the issuer is set): ID tokens are verified against the provider's JWKS; roles come from `identity.oidc.role_map` in `config/policy.yaml`. |
 | `GATEWAY_API_TOKEN` | Bearer token that agents (HTTP mode), `scripts/demo.py --api` and the Streamlit dashboard send. |
 | `GATEWAY_INJECTION_CACHE_SIZE` | LRU cache of classifier results per text segment (default 2048; 0 disables). |
 | `GATEWAY_PARALLEL_ANALYZERS` | Run independent analyzers concurrently (default `true`; results are identical either way). |
@@ -403,7 +406,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **703 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **761 passed, 3 expected failures (`xfail`, documented known limitations)**.
 Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
 Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 

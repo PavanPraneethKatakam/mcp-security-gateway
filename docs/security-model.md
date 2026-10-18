@@ -36,6 +36,18 @@ to the development principal. A request with `X-Forwarded-For` is never treated 
   `WWW-Authenticate: Bearer`.
 - Failures are counted (`security.auth_failure`), throttled per client address (`rate_limits.auth_failures`)
   and written to the audit log with the reason, path and client — **never the credential**.
+- **Key lifecycle.** File entries may carry `owner` (an OIDC `sub` or e-mail: the person responsible) and
+  `not_before` (overlap windows during rotation). `GATEWAY_API_KEYS_FILE` is re-read when it changes (checked at most
+  every 5 s); a file that fails to parse keeps the previous keys (`config_reload_failed`, fail safe). Keys expiring
+  within 14 days raise `credential_expiring`. Rotation: `scripts/rotate_secret.py`, `docs/operations-rotation.md`.
+- **OIDC ID tokens** (`app/api/oidc.py`, enabled when `GATEWAY_OIDC_ISSUER` is set; audience
+  `GATEWAY_OIDC_AUDIENCE`). A bearer token that is a JWT (three base64url segments, JSON header with `alg`, ≤ 8 KB)
+  is verified as an ID token and **never retried as an API key**; API keys keep the 512-character limit.
+  Only `RS256`, `ES256`, `PS256` (`none` and every `HS*` are rejected before a key is chosen, so no key
+  confusion); `kid` required; keys from the provider's JWKS (discovery or `GATEWAY_OIDC_JWKS_URI`), cached; an
+  unknown `kid` refreshes the set at most once per 60 s. Claims: `iss` exact, `aud` contains the client id,
+  `exp`/`nbf`/`iat` with 60 s leeway, `sub` required, token age ≤ `identity.oidc.max_token_age_seconds`. JWKS
+  outage: 503 with an empty cache (fail closed), cached keys keep working otherwise (PyJWT; no custom crypto).
 
 ## 3. Authorization — IMPLEMENTED
 
@@ -54,6 +66,42 @@ Roles: `viewer < operator < admin` (hierarchical) and `agent` (separate).
   always come from `config/policy.yaml`, never from the request.
 - **Attribution.** Every event records `submitted_by` (the authenticated principal); approvals record
   `decided_by` = the principal. Authorization failures are audited (`authz_failure`).
+- **OIDC roles.** `identity.oidc.role_map` in `config/policy.yaml` maps IdP groups (claim
+  `identity.oidc.groups_claim`) to `viewer`/`operator`/`admin`; the highest mapped role wins; a token with no mapped
+  group is refused (403, audited `authz_failure` reason `no_role`, not counted as an authentication failure). OIDC
+  can never grant `agent` (rejected by the policy schema). An OIDC principal is named by e-mail (or `sub`).
+- **Identities** used for separation of duties: `sub:<sub>` and `email:<email>` for OIDC, `key:<name>` for an API
+  key plus its `owner` (`email:`/`sub:`), `dev:local-dev` for the development principal.
+
+## 3b. Separation of duties — IMPLEMENTED
+
+`approvals.separation_of_duties` (`oidc` shipped: active when OIDC is configured; `always`; `off`).
+
+- **No self-approval.** Each held call records its submitter identities. An approve *or deny* by a principal sharing
+  any identity with the submitter — the same person, or the owner of the agent key that submitted it — is refused
+  (403, `self_approval_attempt` audited, record unchanged).
+- **Two-person tools.** `approvals.two_person_tools` (shipped: `shell_command`, `database_update`, `export_data`) need
+  two distinct approvers: the first approval is recorded and the record stays PENDING (nothing executes); the same
+  principal again → 409; a second, different principal → revalidation and execution; any deny ends the record;
+  expiry applies to the whole record (an offline second approver means the call expires, never executes).
+- **Approvals by people.** With OIDC configured and `identity.oidc.require_for_approvals: true`, approve/deny by a
+  non-OIDC principal (an API key) → 403.
+- **Atomicity.** Partial approvals use `StateStore.update_pending` and the final approval a guarded compare-and-set
+  in the memory, SQLite and Redis backends: concurrent approvals from several replicas give exactly one APPROVED
+  transition and never two entries for one principal (tested across two Redis-backed replicas).
+- **Integrity.** The approver list is protected by `approvals_mac` = HMAC(approval key, approval id, request hash,
+  approvers); a list edited in the state store fails closed (DENIED, `revalidation_failed: approver list`).
+- With separation of duties inactive (the Basic-Auth stack, development) the flow is unchanged: one approval by any
+  operator, and every record still lists its approver.
+
+## 3c. Secret rotation — IMPLEMENTED
+
+Runbook: `docs/operations-rotation.md`. Approval keyring `GATEWAY_APPROVAL_SECRETS="kid:secret,..."` (first =
+current; records carry their `key_id`; old keys keep verifying and decrypting; startup refuses pending approvals
+whose key was removed unless `GATEWAY_APPROVAL_ALLOW_ORPHANED=true`; `approval_keyring_loaded` audits kid names
+only). `GATEWAY_APPROVAL_SECRET` still works as keyring entry `default`. API keys: new name + overlap + retire, hot
+reload. Redis: ACL user `gateway` (no admin commands) with dual passwords set by the rotation-only user `ops`.
+OIDC client secret: Docker secret file; cookie secret: rotating it signs everyone out once.
 
 ## 3a. Argument policy — IMPLEMENTED
 
@@ -225,9 +273,15 @@ injection may have segments removed (visible through the marker).
 The console (`dashboard/web/index.html`) is frozen and sends no credentials. It works unchanged in
 development (loopback, or `GATEWAY_DEV_TRUSTED_CIDRS` for Docker).
 
-In production the console runs behind the proxy in `deploy/production/` (TESTED, see
-`docs/deployment.md` §6): the operator logs in to the proxy (HTTP Basic Auth over TLS), the proxy
-injects the operator service key, and `/admin/*` and `/train/*` are refused on that listener. The API
-itself never trusts the console. **LIMITATION** — Basic Auth with one shared operator identity; SSO and
-per-person attribution of console actions are future work (approvals are attributed to
-`console-operator`).
+In production the console runs behind the proxy in `deploy/production/`, in one of two modes:
+
+- **Basic-Auth stack** (TESTED, `docs/deployment.md` §6; what the Azure deployment runs): the operator logs in to the
+  proxy (HTTP Basic Auth over TLS), the proxy injects the operator service key, and `/admin/*` and `/train/*` are
+  refused on that listener. One shared operator identity (`console-operator`); separation of duties is inactive.
+- **OIDC overlay** (CONFIGURED, NOT RUN END-TO-END — Docker was unavailable when it was written; unit, integration
+  and API tests cover the gateway side with a mock IdP; `reports/identity_check.md`): `docker-compose.oidc.yml` adds
+  oauth2-proxy (authorization code + PKCE) and Caddy `forward_auth`; the proxy strips any client-supplied
+  `Authorization` header and passes the person's ID token, which the gateway verifies itself (§2). Every console
+  action and approval is attributed to a person, and §3b applies.
+
+The API itself never trusts the console or an identity header.

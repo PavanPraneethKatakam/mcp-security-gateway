@@ -8,7 +8,7 @@ This runbook covers rotating every secret the production-style stack uses: the a
 | API keys | `deploy/production/secrets/api_keys.json` (Docker secret, digests only) | `rotate_secret.py apikey add` / `retire` | None (hot reload ≤ 5 s) |
 | Redis password | `REDIS_PASSWORD` (user `gateway`) and `REDIS_ADMIN_PASSWORD` (user `ops`, rotation only) in `.env.production`, SHA-256 digests in `deploy/production/secrets/users.acl` | `ACL SETUSER`, env edit, gateway restart, `make_secrets.py --upgrade` | Gateway restart (seconds) |
 | OIDC client secret | Docker secret file used by oauth2-proxy (`deploy/production/docker-compose.oidc.yml`) | IdP side, secret file, `up -d oauth2-proxy` | oauth2-proxy restart (seconds) |
-| OIDC cookie secret | Docker secret file used by oauth2-proxy | Secret file, `up -d oauth2-proxy` | Everyone is signed out once |
+| OIDC cookie secret | `OAUTH2_PROXY_COOKIE_SECRET` in `.env.production` (oauth2-proxy) | Env edit, `up -d oauth2-proxy` | Everyone is signed out once |
 | Break-glass admin key | Offline store; digest in `api_keys.json` | `rotate_secret.py apikey add` / `retire` | None (hot reload ≤ 5 s) |
 
 ## 1. Approval keyring
@@ -215,17 +215,22 @@ Rotate the oauth2-proxy OIDC client secret and, separately, the cookie secret th
 
 4. Remove the old client secret at the IdP once sign-ins succeed.
 
-5. Rotate the cookie secret: write 32 new random bytes (base64) to `deploy/production/secrets/oauth2_cookie_secret`, then restart oauth2-proxy with the step 3 command.
+5. Rotate the cookie secret: replace `OAUTH2_PROXY_COOKIE_SECRET` in `.env.production` with 32 new random bytes (base64), then restart oauth2-proxy with the step 3 command. (The oauth2-proxy image has no shell and v7.6 documents no cookie-secret file flag, so this secret lives in the mode-600 env file.)
 
    ```sh
-   umask 077
-   python -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode(), end="")' \
-     > deploy/production/secrets/oauth2_cookie_secret
+   python - <<'PY'
+   import base64, os, pathlib
+   p = pathlib.Path("deploy/production/.env.production")
+   new = base64.urlsafe_b64encode(os.urandom(32)).decode()
+   lines = [l for l in p.read_text().splitlines() if not l.startswith("OAUTH2_PROXY_COOKIE_SECRET=")]
+   p.write_text("\n".join(lines + [f"OAUTH2_PROXY_COOKIE_SECRET='{new}'"]) + "\n")
+   PY
+   chmod 600 deploy/production/.env.production
    ```
 
    Expected: everyone is signed out once and must sign in again; the gateway is not restarted and no data is lost.
 
-**Roll back:** write the previous file content back and restart oauth2-proxy with the step 3 command. Keep the old client secret active at the IdP until step 4, so a rollback is just a file restore and a restart. Undoing a cookie-secret rotation restores the old secret file but signs everyone out a second time — sessions created after the first rotation stay invalid — so complete the cookie rotation in one pass rather than rolling it back.
+**Roll back:** write the previous value back (client secret file, or `OAUTH2_PROXY_COOKIE_SECRET` from the env backup) and restart oauth2-proxy with the step 3 command. Keep the old client secret active at the IdP until step 4, so a rollback is just a file restore and a restart. Undoing a cookie-secret rotation restores the old secret but signs everyone out a second time — sessions created after the first rotation stay invalid — so complete the cookie rotation in one pass rather than rolling it back.
 
 ## 5. Break-glass admin key
 

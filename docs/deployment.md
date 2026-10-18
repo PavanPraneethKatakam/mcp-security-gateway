@@ -173,8 +173,12 @@ Measured on this stack:
 The console was loaded through the proxy in headless Chromium (Overview, Playground, Approvals, Audit log):
 no browser console errors under the CSP.
 
-**Not covered:** a real public hostname/certificate, SSO instead of Basic Auth, secret rotation, backups,
-and multi-host operation of the proxy.
+**Not covered here:** a real public hostname/certificate (see §7), backups, and multi-host operation of the proxy.
+Secret rotation: §8 and `docs/operations-rotation.md`. Per-person sign-in (OIDC): §9.
+
+**Upgrading an existing deployment** to this version: run `python deploy/production/make_secrets.py --upgrade` once
+before `up -d`. It keeps every secret, turns `GATEWAY_APPROVAL_SECRET` into the keyring entry `default` (pending
+approvals keep verifying), adds the rotation-only Redis password and writes `secrets/users.acl`.
 
 ## 7. Public deployment (Azure for Students) — TESTED
 
@@ -193,4 +197,46 @@ by the container user (uid 10001) through bind mounts.
 
 Operations and cost: see `deploy/azure/README.md` (≈ $40/month running 24/7 including disk and IP, ≈ $14/month deallocated;
 paid from the $100 student credit). After `az vm deallocate` + `az vm start` the stack restarts by itself
-(`restart: unless-stopped`; site back 57 s after start, 34/34 checks passed). Still not covered: SSO, secret rotation, backups, monitoring/alerting, multi-VM.
+(`restart: unless-stopped`; site back 57 s after start, 34/34 checks passed). Still not covered: backups, monitoring/alerting, multi-VM.
+The VM runs the Basic-Auth stack; moving it to this version needs `make_secrets.py --upgrade` (§6). SSO (§9) is
+configured but has not been deployed there.
+
+## 8. Secret rotation — IMPLEMENTED (CLI and stores tested; runbook steps for Redis verified against a local redis-server)
+
+`scripts/rotate_secret.py` (approval keyring add/retire with a pending-approval check; API-key add/retire with hot
+reload) and the runbook `docs/operations-rotation.md` (approval keyring, API keys, Redis password, OIDC client and
+cookie secrets, break-glass admin key). Secrets are never passed on the command line or printed.
+
+## 9. OIDC console sign-in — CONFIGURED, NOT RUN END-TO-END (Docker unavailable when written)
+
+Opt-in overlay: `deploy/production/docker-compose.oidc.yml` + `Caddyfile.oidc`. oauth2-proxy performs the browser
+sign-in (authorization code + PKCE); Caddy `forward_auth` passes the person's ID token to the gateway, which verifies
+it against the provider's JWKS. The Basic-Auth stack is unchanged when the overlay is not used.
+
+```bash
+python deploy/production/make_secrets.py --keycloak     # or --oidc for your own IdP
+docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml \
+  -f deploy/production/docker-compose.oidc.yml --profile keycloak \
+  --env-file deploy/production/.env.production up -d --build
+VERIFY_COMPOSE_EXTRA=deploy/production/docker-compose.oidc.yml python deploy/production/verify.py --oidc
+```
+
+The Keycloak profile is a **test** identity provider (realm `gateway`, users alice/bob = operators, vic = viewer,
+passwords in `secrets/credentials.txt`; its client allows the password grant so `verify.py --oidc` can obtain
+tokens — never do that for a production client). Its issuer is `http://keycloak:8081/realms/gateway`; for a browser
+sign-in add `127.0.0.1 keycloak` to the host's `/etc/hosts`.
+
+Your own provider: set `OIDC_ISSUER`, `OIDC_CLIENT_ID` in `.env.production`, put the client secret in
+`deploy/production/secrets/oidc_client_secret` (`make_secrets.py --oidc` creates the cookie secret and the empty
+file), register the redirect URL `https://<console host>/oauth2/callback`, and map groups in
+`identity.oidc.role_map` (`config/policy.yaml`).
+
+- **Microsoft Entra ID:** issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`; client id = the app
+  registration's Application ID; add a client secret; Token configuration → add the `groups` claim to the ID token
+  (group object ids appear in the claim, so map those ids in `role_map`), or use app roles with
+  `identity.oidc.groups_claim: roles`.
+- **Google:** issuer `https://accounts.google.com`; an OAuth client of type "Web application". Google ID tokens carry
+  no groups claim: use a provider that does (or a broker such as Keycloak in front of Google) to map roles.
+
+The console's ID token is refreshed by oauth2-proxy every 10 minutes (`--cookie-refresh`), which must stay shorter than
+the provider's ID-token lifetime.

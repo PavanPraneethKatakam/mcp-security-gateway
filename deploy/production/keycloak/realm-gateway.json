@@ -1,0 +1,120 @@
+{
+  "_comment": "TEST REALM ONLY (Keycloak profile of docker-compose.oidc.yml). Placeholders ${...} are filled by make_secrets.py --keycloak into the git-ignored secrets/keycloak/realm-gateway.json. directAccessGrantsEnabled lets deploy/production/verify.py --oidc obtain tokens; never enable it on a production client.",
+  "realm": "gateway",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 900,
+  "groups": [
+    {
+      "name": "gateway-admins"
+    },
+    {
+      "name": "gateway-operators"
+    },
+    {
+      "name": "gateway-viewers"
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PASSWORD_ALICE}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/gateway-operators"
+      ]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@example.com",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PASSWORD_BOB}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/gateway-operators"
+      ]
+    },
+    {
+      "username": "vic",
+      "enabled": true,
+      "email": "vic@example.com",
+      "emailVerified": true,
+      "firstName": "Vic",
+      "lastName": "Test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PASSWORD_VIC}",
+          "temporary": false
+        }
+      ],
+      "groups": [
+        "/gateway-viewers"
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "gateway-console",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "https://localhost:8443/oauth2/callback"
+      ],
+      "webOrigins": [
+        "https://localhost:8443"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "gateway-console",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

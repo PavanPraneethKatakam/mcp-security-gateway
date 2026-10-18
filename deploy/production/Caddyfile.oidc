@@ -1,0 +1,88 @@
+# Production reverse proxy with OIDC console sign-in (deploy/production/docker-compose.oidc.yml).
+#
+#   :8443  console  — humans. OIDC sign-in through oauth2-proxy (forward_auth); the gateway receives the
+#                     person's ID token as "Authorization: Bearer" and verifies it itself (JWKS).
+#                     Administrative routes are not reachable here.
+#   :9443  api      — agents and administrators. No proxy login: the client's own bearer key goes to the
+#                     gateway, which authenticates and authorizes it (roles viewer/operator/admin/agent).
+#
+# TLS: "tls internal" issues certificates from Caddy's local CA (testing). For a real deployment replace
+# it with a public hostname (automatic ACME) or "tls /certs/cert.pem /certs/key.pem".
+{
+	admin off
+	default_sni localhost   # clients connecting by IP send no SNI
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+		}
+	}
+}
+
+# TLS mode: CADDY_TLS_MODE=internal (default; Caddy's local CA, for testing) or acme (automatic HTTPS with
+# a public certificate for the site hostnames; no e-mail address is registered).
+(tls-internal) {
+	tls internal
+}
+(tls-acme) {
+}
+
+(common) {
+	import tls-{$CADDY_TLS_MODE:internal}
+	request_body {
+		max_size 1MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+	log {
+		output stdout
+		# The Authorization header (proxy login, bearer keys) is never written to access logs.
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+			}
+		}
+	}
+}
+
+{$CONSOLE_SITE:localhost:8443, 127.0.0.1:8443} {
+	import common
+	header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	@admin path /admin/* /train/*
+	respond @admin "administrative routes are not available on the console listener" 403
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy:4180
+	}
+	handle {
+		# A client can never supply its own identity: only oauth2-proxy's verified session yields a token.
+		request_header -Authorization
+		forward_auth oauth2-proxy:4180 {
+			uri /oauth2/auth
+			copy_headers Authorization
+			# No session: send the browser to sign in, then back to the page it asked for.
+			@signin status 401
+			handle_response @signin {
+				redir * /oauth2/start?rd={http.request.uri.path} 302
+			}
+		}
+		reverse_proxy gateway:8000 {
+			header_up -Cookie
+		}
+	}
+}
+
+{$API_SITE:localhost:9443, 127.0.0.1:9443} {
+	import common
+	header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+	@ui path /ui /ui/*
+	respond @ui "the console is served on the console listener" 404
+	reverse_proxy gateway:8000
+}
