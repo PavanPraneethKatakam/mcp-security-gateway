@@ -20,9 +20,8 @@ class OpsSettings(BaseSettings):
     audit_store_url: str | None = None
     backup_store_url: str | None = None
     store_dir: str | None = None
-    # Redis snapshot (ACL user "backup": BGSAVE/INFO/PING only) and where the redis-data volume is mounted.
+    # Redis snapshot over the network (ACL user "backup": SYNC/REPLCONF/PING only, no key access).
     redis_url: str | None = None
-    redis_dump_dir: Path = Path("/redisdata")
     # E-mail alerts. The password is read from a Docker secret file, never from the environment.
     alert_to: str | None = None
     smtp_host: str = "smtp.gmail.com"

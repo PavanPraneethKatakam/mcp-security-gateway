@@ -198,7 +198,7 @@ def main() -> None:
         "GATEWAY_APPROVAL_SECRETS": f"k1:{secrets.token_urlsafe(48)}",
         "REDIS_PASSWORD": secrets.token_hex(24),
         "REDIS_ADMIN_PASSWORD": secrets.token_hex(24),        # Redis user "ops": rotation only, never the gateway
-        "REDIS_BACKUP_PASSWORD": secrets.token_hex(24),       # Redis user "backup": BGSAVE/INFO/PING (ops sidecar)
+        "REDIS_BACKUP_PASSWORD": secrets.token_hex(24),       # Redis user "backup": SYNC snapshot only (ops sidecar)
         "CONSOLE_USER": args.console_user,
         "CONSOLE_PASSWORD_HASH": caddy_hash(console_password),
         "CONSOLE_OPERATOR_KEY": plain["console-operator"],

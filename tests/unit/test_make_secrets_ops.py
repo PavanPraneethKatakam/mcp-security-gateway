@@ -38,7 +38,8 @@ def test_ops_secrets_never_touch_argv_or_env_file(ms, deployment):
     assert pw.read_text() == "abcdefghijklmnop"                # spaces Google shows are removed
     assert stat.S_IMODE(pw.stat().st_mode) == 0o644            # readable by the container user (uid 10001)
     acl = (sdir / "users.acl").read_text()
-    assert "user backup on #" in acl and "+bgsave" in acl and "+info" in acl and "~" not in acl.split("user backup")[1]
+    backup = acl.split("user backup")[1]
+    assert "user backup on #" in acl and "+sync" in backup and "~" not in backup and "+@all" not in backup
 
 
 def test_upgrade_adds_backup_password(ms, deployment):

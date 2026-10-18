@@ -87,8 +87,7 @@ class Sidecar:
         self.state["last_attempt"] = now
         self._persist()
         try:
-            run_backup(self.s.db_path, self.backup_store, now, self.s.redis_url,
-                       self.s.redis_dump_dir if self.s.redis_url else None)
+            run_backup(self.s.db_path, self.backup_store, now, self.s.redis_url)
         except (BackupError, StoreError) as exc:
             self.state["last_backup_error"] = str(exc)[:300]
             log.warning("backup failed: %s", self.state["last_backup_error"])

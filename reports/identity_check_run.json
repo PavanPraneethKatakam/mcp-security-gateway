@@ -1,0 +1,79 @@
+{
+  "checks": [
+    {
+      "check": "api: alice (operators) GET /approvals",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api: vic (viewers) GET /events",
+      "expected": 200,
+      "status": 200,
+      "ok": true
+    },
+    {
+      "check": "api: vic (viewers) approve",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: alice token with forged signature",
+      "expected": 401,
+      "status": 401,
+      "ok": true
+    },
+    {
+      "check": "api: operator API key approve (approvals require OIDC)",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: call submitted by alice is held",
+      "expected": "HUMAN_APPROVAL_REQUIRED",
+      "status": "HUMAN_APPROVAL_REQUIRED",
+      "ok": true
+    },
+    {
+      "check": "api: alice approves her own call",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "api: bob approves (APPROVED, or PENDING with 1 approval for a two-person tool)",
+      "expected": "200 APPROVED|PENDING",
+      "status": "200 APPROVED",
+      "ok": true
+    },
+    {
+      "check": "console: no session redirects to sign-in",
+      "expected": "302 /oauth2/start",
+      "status": "302 /oauth2/start?rd=/ui/",
+      "ok": true
+    },
+    {
+      "check": "console: /admin/reset",
+      "expected": 403,
+      "status": 403,
+      "ok": true
+    },
+    {
+      "check": "console: client-supplied bearer token ignored (no session)",
+      "expected": 302,
+      "status": 302,
+      "ok": true
+    },
+    {
+      "check": "tokens and test passwords in container logs (157 lines scanned)",
+      "expected": 0,
+      "status": 0,
+      "ok": true
+    }
+  ],
+  "passed": 12,
+  "total": 12,
+  "generated_at": 1792346398.927982
+}

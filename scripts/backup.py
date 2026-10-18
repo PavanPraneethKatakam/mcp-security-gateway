@@ -2,7 +2,7 @@
 
     python scripts/backup.py --store file:///backups --db data/audit_events.db
     python scripts/backup.py --store "$OPS_BACKUP_STORE_URL" --db /app/data/audit_events.db \\
-        --redis-url redis://backup:PASS@redis:6379/0 --redis-dump-dir /redisdata
+        --redis-url redis://backup:PASS@redis:6379/0
 """
 
 from __future__ import annotations
@@ -25,10 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--store", required=True)
     p.add_argument("--db", required=True, type=Path)
     p.add_argument("--redis-url")
-    p.add_argument("--redis-dump-dir", type=Path)
     args = p.parse_args(argv)
     try:
-        m = run_backup(args.db, open_store(args.store), time.time(), args.redis_url, args.redis_dump_dir)
+        m = run_backup(args.db, open_store(args.store), time.time(), args.redis_url)
     except (BackupError, StoreError, OSError, sqlite3.Error) as exc:
         print(f"backup FAILED: {exc}")
         return 1
