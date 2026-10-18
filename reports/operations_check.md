@@ -46,6 +46,24 @@ fixes: create-only SAS (no overwrite permission), 90-day backup retention, a saf
 run off the VM, and restarting Redis after `make_secrets.py --ops`. The local end-to-end run was repeated after the
 fixes with the same result.
 
+## Docker run (Colima, local) — 2026-10-18
+
+The full production stack with the OIDC and ops overlays: gateway, Redis (ACL users), Caddy, oauth2-proxy, Keycloak
+and the ops sidecar. Found two problems that only show in containers, both fixed on `fix/ops-live-findings` with tests:
+
+- **Redis backup failed with PermissionError:** Redis writes `dump.rdb` mode 0600 as its own user (uid 999); the
+  sidecar runs as uid 10001. The snapshot is now fetched over the network (`SYNC`, like `redis-cli --rdb`); the
+  `backup` ACL user is limited to `SYNC`, `REPLCONF`, `PING` and still cannot read keys (tested against redis-server
+  with the production ACL template). The sidecar no longer mounts Redis's volume.
+- **The sidecar inherited the image's HTTP health check** and would have been reported unhealthy; it is disabled for
+  the ops service.
+
+After the fixes, in the containers: the sidecar shipped the audit store and wrote anchors; it raised the incidents the
+earlier checks had really caused (an approval replay from `verify.py`, alice's self-approval attempt, the admin reset)
+and, with SMTP pointed at a closed port, logged "alert e-mail failed; will retry" (real Gmail delivery still needs the
+owner's app password). A backup (audit store + Redis snapshot over the network), a restore drill checked against the
+off-box copy, and off-box verification against the live gateway (`--live-url http://gateway:8000`) all returned OK.
+
 ## Azure deployment — configured, not run
 
 The VM is deallocated and the Gmail app password is the owner's, so the storage account, the outside watcher and

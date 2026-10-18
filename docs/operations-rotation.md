@@ -301,7 +301,7 @@ See `docs/operations.md` for what these are used for.
   writes the VM's into `.env.production` and the watcher's into `secrets/watcher.env`; then `up -d ops` and
   redeploy the watcher settings. Old tokens stay valid until they expire; to revoke them early, rotate the storage
   account key they were signed with (`az storage account keys renew`) and rerun the script.
-- **Redis `backup` user** (BGSAVE/INFO/PING only). Same dual-password procedure as §3 with
+- **Redis `backup` user** (SYNC/REPLCONF/PING only: a snapshot, no key access). Same dual-password procedure as §3 with
   `ACL SETUSER backup >NEW` / `<OLD` as the `ops` admin user, update `REDIS_BACKUP_PASSWORD` in `.env.production`,
   `python deploy/production/make_secrets.py --upgrade` (rewrites `users.acl`) and `up -d ops`.
 - **Viewer API key of the watcher** (live chain checks). Add a new key with `scripts/rotate_secret.py apikey add`,

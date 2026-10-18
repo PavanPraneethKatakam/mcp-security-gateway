@@ -20,7 +20,7 @@ Because the VM is normally stopped, none of this treats a stopped VM as a fault:
 | Watcher (`deploy/azure/watcher/`, Azure Function, every 5 min) | Outside the VM, Consumption plan | Reads the VM power state (Reader role on that VM only), calls `/healthz`, verifies the off-box audit copy, and raises `gateway_down`, `audit_integrity` and `vm_left_running`. |
 | Storage account | Azure Blob | Container `audit`: prefixes `audit/` and `anchors/`, unlocked time-based immutability of 365 days. Container `backups`: deleted after 90 days by a lifecycle rule. Container `watcher`: the watcher's state. |
 
-The sidecar runs as a separate container with the `gateway-data` volume (audit store), `redis-data` (read-only, for `dump.rdb`) and its own `ops-state` volume (shipping cursor, incident book, backup schedule). Nothing in it is on the gateway's request path. `stop_grace_period` is 150 s so the shutdown backup can finish.
+The sidecar runs as a separate container with the `gateway-data` volume (audit store) and its own `ops-state` volume; the Redis snapshot comes over the network (shipping cursor, incident book, backup schedule). Nothing in it is on the gateway's request path. `stop_grace_period` is 150 s so the shutdown backup can finish.
 
 ## 3. Off-box audit
 
@@ -54,7 +54,7 @@ python scripts/verify_offbox.py --store URL [--live-url URL --api-key-file FILE]
 **Contents:**
 
 - `audit_events.db`, taken with the SQLite online backup API and verified (chain check) before upload;
-- `dump.rdb` from Redis, produced with `BGSAVE` as an ACL user `backup` that is allowed only `BGSAVE`, `INFO` and `PING`.
+- a Redis snapshot (RDB), fetched over the network like `redis-cli --rdb` (`SYNC`) as an ACL user `backup` that is allowed only `SYNC`, `REPLCONF` and `PING` — no key reads, and no access to Redis's files (which in Docker belong to the Redis user).
 
 Backups go to the `backups` container. **Secrets are not backed up.** Keep an offline copy of `deploy/production/.env.production` and `deploy/production/secrets/` somewhere outside the VM; without them a restored gateway cannot authenticate or send alerts.
 

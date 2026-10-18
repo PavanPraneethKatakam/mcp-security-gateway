@@ -22,20 +22,17 @@ D does not touch scoring; the policy version bump (`2026.10-3`) changes the poli
 
 ## Deployment checks
 
-- **OIDC overlay (`deploy/production/verify.py --oidc`): configured, not run (Docker unavailable).** The Docker daemon
-  was not running when this was written, and Caddy, oauth2-proxy and Keycloak are not installed on the host. The
-  gateway side is covered by tests (real RSA keys, JWKS, discovery and token minting in an in-process IdP; API-level
-  separation-of-duties tests). To run it:
-
-  ```bash
-  python deploy/production/make_secrets.py --upgrade      # existing deployments only, once
-  python deploy/production/make_secrets.py --keycloak
-  docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml \
-    -f deploy/production/docker-compose.oidc.yml --profile keycloak \
-    --env-file deploy/production/.env.production up -d --build
-  VERIFY_COMPOSE_EXTRA=deploy/production/docker-compose.oidc.yml python deploy/production/verify.py --oidc
-  ```
-  The result is written to `reports/identity_check_run.md`.
+- **OIDC overlay — RUN 2026-10-18 (Docker on Colima, local): 12/12 checks passed** (`reports/identity_check_run.md`):
+  roles from Keycloak groups, viewer cannot approve, forged signature 401, an operator API key cannot approve, alice's
+  held call cannot be approved by alice, bob's approval executes it, console without a session redirects to
+  `/oauth2/start`, `/admin/reset` refused on the console, a client-supplied bearer token is ignored, no token or test
+  password in 157 lines of container logs.
+- **Browser sign-in, scripted end to end — RUN 2026-10-18:** console → Keycloak login form → callback → console
+  `/ui/` 200; `GET /health` through the console reports `alice@example.com`, role operator (the ID token reaches the
+  gateway through Caddy `forward_auth`); `/admin/reset` refused while signed in; an extra client-supplied
+  `Authorization` header is ignored (still alice).
+- **Production stack after `make_secrets.py --upgrade` — RUN 2026-10-18: 33/33** (`reports/production_check_2026-10-18.md`).
+  `verify.py`'s held-call scenario was updated: since the argument policy (B) the old webhook POST is blocked outright.
 - **Redis ACL users and password rotation: verified against a local `redis-server` 8.10**, outside Docker: the
   `gateway` user runs every state-store operation (approvals, compare-and-set, sessions, duplicate claims, token
   buckets, clear); the default user is refused; `FLUSHALL` and `ACL` commands are refused for `gateway`; the runbook's

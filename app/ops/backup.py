@@ -2,7 +2,7 @@
 
 A backup is ``backups/<id>.tar.gz`` followed by ``backups/<id>.manifest.json`` (written last: a backup without a
 manifest is incomplete). The audit store is copied with SQLite's online backup API (consistent while the gateway
-writes) and must verify before anything is uploaded; Redis is snapshotted with ``BGSAVE``. Secrets are never backed
+writes) and must verify before anything is uploaded; Redis is snapshotted over the network (SYNC, like ``redis-cli --rdb``). Secrets are never backed
 up (they live in ``.env.production`` / ``secrets/``).
 """
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import shutil
+import socket
 import sqlite3
 import tarfile
 import tempfile
@@ -19,6 +19,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from app import __version__
 from app.gateway.store import GENESIS, TABLES, EventStore
@@ -26,7 +27,7 @@ from app.ops.objectstore import ObjectStore
 from app.ops.verify import shipped_chains
 
 DB_NAME, REDIS_NAME = "audit_events.db", "redis-dump.rdb"
-BGSAVE_TIMEOUT = 120.0
+SNAPSHOT_TIMEOUT = 120.0
 
 
 class BackupError(Exception):
@@ -77,28 +78,65 @@ def _snapshot_sqlite(src: Path, dst: Path) -> None:
         source.close()
 
 
-def _snapshot_redis(url: str, dump_dir: Path, dst: Path) -> None:
-    import redis
-
-    client = redis.Redis.from_url(url, socket_timeout=10)
-    # LASTSAVE has one-second resolution; the snapshot counter tells reliably when *this* BGSAVE finished.
-    before = int(client.info("persistence")["rdb_saves"])
-    client.bgsave()
-    deadline = time.time() + BGSAVE_TIMEOUT
-    while True:
-        info = client.info("persistence")
-        if int(info["rdb_saves"]) > before and not int(info["rdb_bgsave_in_progress"]):
-            if info.get("rdb_last_bgsave_status") != "ok":
-                raise BackupError("redis BGSAVE failed")
-            break
-        if time.time() > deadline:
-            raise BackupError("redis BGSAVE did not finish in time")
-        time.sleep(0.2)
-    shutil.copyfile(Path(dump_dir) / "dump.rdb", dst)
+def _resp(*args: str) -> bytes:
+    out = [f"*{len(args)}\r\n".encode()]
+    for arg in args:
+        data = arg.encode()
+        out.append(b"$%d\r\n%s\r\n" % (len(data), data))
+    return b"".join(out)
 
 
-def run_backup(db_path: Path, store: ObjectStore, now: float, redis_url: str | None = None,
-               redis_dump_dir: Path | None = None) -> Manifest:
+def _snapshot_redis(url: str, dst: Path, timeout: float = SNAPSHOT_TIMEOUT) -> None:
+    """Fetch an RDB snapshot over the network like ``redis-cli --rdb`` (SYNC): no access to Redis's files, which in
+    Docker belong to another user. The ACL user needs only SYNC, REPLCONF and PING."""
+    parts = urlsplit(url)
+    deadline = time.time() + timeout
+    with socket.create_connection((parts.hostname or "localhost", parts.port or 6379), timeout=30) as sock:
+        reader = sock.makefile("rb")
+
+        def line() -> bytes:
+            return reader.readline().rstrip(b"\r\n")
+
+        if parts.password:
+            sock.sendall(_resp("AUTH", *([unquote(parts.username)] if parts.username else []), unquote(parts.password)))
+            if not line().startswith(b"+OK"):
+                raise BackupError("redis authentication failed")
+        sock.sendall(_resp("REPLCONF", "rdb-only", "1"))
+        line()                                            # +OK on Redis >= 7; an error on older servers is fine
+        sock.sendall(_resp("SYNC"))
+        header = b""
+        while not header:                                  # the server sends bare newlines while it prepares
+            if time.time() > deadline:
+                raise BackupError("redis snapshot did not start in time")
+            header = line()
+        if header.startswith(b"-"):
+            raise BackupError(f"redis refused the snapshot: {header[:60].decode(errors='replace')}")
+        if not header.startswith(b"$"):
+            raise BackupError("unexpected reply from redis")
+        with dst.open("wb") as out:
+            if header.startswith(b"$EOF:"):               # diskless replication: payload ends with a 40-byte marker
+                mark, tail = header[5:], b""
+                while True:
+                    chunk = reader.read1(1 << 16)
+                    if not chunk or time.time() > deadline:
+                        raise BackupError("redis snapshot ended early")
+                    data = tail + chunk
+                    if data.endswith(mark):
+                        out.write(data[:-len(mark)])
+                        break
+                    out.write(data[:-len(mark)])
+                    tail = data[-len(mark):]
+            else:
+                remaining = int(header[1:])
+                while remaining:
+                    chunk = reader.read(min(remaining, 1 << 16))
+                    if not chunk or time.time() > deadline:
+                        raise BackupError("redis snapshot ended early")
+                    out.write(chunk)
+                    remaining -= len(chunk)
+
+
+def run_backup(db_path: Path, store: ObjectStore, now: float, redis_url: str | None = None) -> Manifest:
     backup_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
     with tempfile.TemporaryDirectory(prefix="mcpgw-backup-") as tmp:
         work = Path(tmp)
@@ -111,9 +149,7 @@ def run_backup(db_path: Path, store: ObjectStore, now: float, redis_url: str | N
         heads = copy.heads()
         del copy
         if redis_url:
-            if redis_dump_dir is None:
-                raise BackupError("redis_dump_dir is required with redis_url")
-            _snapshot_redis(redis_url, Path(redis_dump_dir), work / REDIS_NAME)
+            _snapshot_redis(redis_url, work / REDIS_NAME)
         names = [n for n in (DB_NAME, REDIS_NAME) if (work / n).exists()]
         files = {n: {"size": (work / n).stat().st_size, "sha256": _sha256(work / n)} for n in names}
         archive = io.BytesIO()
