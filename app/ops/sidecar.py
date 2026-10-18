@@ -19,7 +19,7 @@ import sys
 import time
 from typing import Any
 
-from app.ops.alerts import IncidentBook, Thresholds, observe_vm
+from app.ops.alerts import IncidentBook, Thresholds, observe_vm, start_cursor
 from app.ops.backup import BackupError, run_backup
 from app.ops.mailer import Mailer, MailError, format_notice
 from app.ops.objectstore import StoreError, open_store
@@ -52,6 +52,8 @@ class Sidecar:
         self.book = IncidentBook(settings.state_dir / "incidents.json", self.t)
         self._state_path = settings.state_dir / "sidecar.json"
         self.state: dict[str, Any] = self._load()
+        if not self.state.get("alert_cursor"):
+            self.state["alert_cursor"] = start_cursor(settings.db_path, self.started_at)
         self._last = {"ship": None, "anchor": None, "alert": None}
 
     def _load(self) -> dict[str, Any]:
@@ -66,6 +68,13 @@ class Sidecar:
         tmp.write_text(json.dumps(self.state))
         os.replace(tmp, self._state_path)
 
+    def _persist(self) -> None:
+        try:
+            self._save()
+        except OSError as exc:
+            log.error("cannot write ops state (%s); schedules restart from scratch after a restart",
+                      type(exc).__name__)
+
     def _due(self, what: str, now: float, every: float) -> bool:
         last = self._last[what]
         if last is None or now - last >= every:
@@ -76,16 +85,21 @@ class Sidecar:
     # ------------------------------------------------------------------ jobs
     def backup(self, now: float) -> None:
         self.state["last_attempt"] = now
+        self._persist()
         try:
             run_backup(self.s.db_path, self.backup_store, now, self.s.redis_url,
                        self.s.redis_dump_dir if self.s.redis_url else None)
-        except (BackupError, StoreError, OSError, sqlite3.Error) as exc:
+        except (BackupError, StoreError) as exc:
             self.state["last_backup_error"] = str(exc)[:300]
-            log.warning("backup failed", extra={"event": {"error": self.state["last_backup_error"]}})
+            log.warning("backup failed: %s", self.state["last_backup_error"])
+        except Exception as exc:                     # noqa: BLE001 - Redis, SQLite, I/O: never kill the sidecar
+            # Only the exception type: driver messages can contain connection URLs.
+            self.state["last_backup_error"] = f"{type(exc).__name__}"
+            log.warning("backup failed: %s", type(exc).__name__)
         else:
             self.state.update(last_backup=now, last_backup_error=None)
             log.info("backup done")
-        self._save()
+        self._persist()
 
     def _backup_due(self, now: float) -> bool:
         last, attempt = self.state["last_backup"], self.state["last_attempt"]
@@ -93,8 +107,8 @@ class Sidecar:
             return False
         return attempt is None or self.state["last_backup_error"] is None or now - attempt >= self.s.backup_retry
 
-    def alerts(self, now: float, since: float) -> None:
-        observations = observe_vm(self.s.db_path, now, since=since, production=self.s.production,
+    def alerts(self, now: float) -> None:
+        observations = observe_vm(self.s.db_path, now, cursor=self.state["alert_cursor"], production=self.s.production,
                                   backlog_age=self.shipper.backlog_age(now), last_backup=self.state["last_backup"],
                                   last_backup_error=self.state["last_backup_error"], running_since=self.started_at,
                                   thresholds=self.t)
@@ -109,30 +123,30 @@ class Sidecar:
                 log.warning("alert e-mail failed; will retry", extra={"event": {"error": str(exc)}})
                 continue
             self.book.mark_sent(notice, now)
+        self._persist()
+
+    def _job(self, name: str, fn: Any) -> bool:
+        try:
+            fn()
+            return True
+        except Exception as exc:                     # noqa: BLE001 - one failing job never stops the others
+            log.warning("%s failed: %s", name, type(exc).__name__)
+            return False
 
     def tick(self, now: float) -> None:
         """One scheduling pass; every job is isolated so one failure never stops the others."""
         if self._due("ship", now, self.s.ship_every):
-            try:
-                self.shipper.ship_once()
-            except (StoreError, OSError) as exc:
-                log.warning("audit shipping failed", extra={"event": {"error": str(exc)}})
+            self._job("audit shipping", self.shipper.ship_once)
         prev_anchor = self._last["anchor"]
         if self._due("anchor", now, self.s.anchor_every):
-            try:
-                self.shipper.anchor_once(now)
-            except (StoreError, OSError) as exc:
+            if not self._job("anchor", lambda: self.shipper.anchor_once(now)):
                 self._last["anchor"] = prev_anchor
-                log.warning("anchor failed", extra={"event": {"error": str(exc)}})
         if self._backup_due(now):
-            self.backup(now)
+            self._job("backup", lambda: self.backup(now))
         prev = self._last["alert"]
         if self._due("alert", now, self.s.alert_every):
-            try:
-                self.alerts(now, since=prev if prev is not None else self.started_at)
-            except (OSError, sqlite3.Error) as exc:
+            if not self._job("alert evaluation", lambda: self.alerts(now)):
                 self._last["alert"] = prev
-                log.warning("alert evaluation failed", extra={"event": {"error": str(exc)}})
 
     def shutdown(self, now: float) -> None:
         last = self.state["last_backup"]

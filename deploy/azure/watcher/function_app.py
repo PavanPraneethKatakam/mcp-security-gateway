@@ -19,7 +19,6 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 import azure.functions as func
 import httpx
@@ -28,10 +27,9 @@ from app.ops.alerts import IncidentBook
 from app.ops.mailer import Mailer, MailError, format_notice
 from app.ops.objectstore import open_store
 from app.ops.verify import verify_offbox
-from app.ops.watcher import parse_power, watch_once
+from app.ops.watcher import StateBlob, parse_power, watch_once
 
 app = func.FunctionApp()
-STATE_BLOB = "state.json"
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -61,59 +59,55 @@ def health() -> bool:
         return False
 
 
-def _state_url() -> tuple[str, str]:
-    parts = urlsplit(os.environ["WATCH_STATE_URL"])
-    return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + "/" + STATE_BLOB, parts.query, "")), \
-        parts.query
-
-
-def load_state() -> dict:
-    url, _ = _state_url()
-    r = httpx.get(url, headers={"x-ms-version": "2023-11-03"}, timeout=15)
-    if r.status_code == 404:
-        return {}
-    r.raise_for_status()
-    return r.json()
-
-
-def save_state(state: dict) -> None:
-    url, _ = _state_url()
-    r = httpx.put(url, content=json.dumps(state).encode(), timeout=15,
-                  headers={"x-ms-version": "2023-11-03", "x-ms-blob-type": "BlockBlob"})
-    r.raise_for_status()
-
-
-def verifier():
+def verifier(state: dict):
+    """Verify the off-box copy; epochs that verified once and are closed are immutable and not re-read."""
     store = open_store(os.environ["WATCH_AUDIT_READ_URL"])
     api, key = _env("WATCH_API_URL"), _env("WATCH_API_KEY")
+    verified = set(state.get("verified_epochs", []))
 
     def live(at: str | None) -> dict:
-        r = httpx.get(f"{api.rstrip('/')}/audit/heads", params={"at": at} if at else None,
-                      headers={"Authorization": f"Bearer {key}"}, timeout=20)
-        r.raise_for_status()
+        try:
+            r = httpx.get(f"{api.rstrip('/')}/audit/heads", params={"at": at} if at else None,
+                          headers={"Authorization": f"Bearer {key}"}, timeout=20)
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"live heads: {type(exc).__name__}") from None
+        if r.status_code != 200:
+            raise RuntimeError(f"live heads: HTTP {r.status_code}")
         return r.json()
 
-    return lambda: verify_offbox(store, live_heads=live if api and key else None)
+    def run():
+        result = verify_offbox(store, live_heads=live if api and key else None, skip_epochs=verified)
+        if result.ok and result.live_epoch:
+            state["verified_epochs"] = sorted(verified | {e for e in result.epochs if e != result.live_epoch})
+        return result
+
+    return run
 
 
 @app.timer_trigger(schedule="0 */5 * * * *", arg_name="timer", run_on_startup=False, use_monitor=False)
 def watch(timer: func.TimerRequest) -> None:
     now = time.time()
-    state = load_state()
+    blob = StateBlob(os.environ["WATCH_STATE_URL"])
+    state = blob.load()
     with tempfile.TemporaryDirectory() as tmp:
         book_path = Path(tmp) / "book.json"
         book_path.write_text(json.dumps(state.get("book", {})))
         book = IncidentBook(book_path)
-        failures = state.get("failures", {})
-        notices = watch_once(now, power, health, verifier(), book, failures)
-        mailer = Mailer(_env("WATCH_SMTP_HOST", "smtp.gmail.com"), int(_env("WATCH_SMTP_PORT", "587")),
-                        os.environ["WATCH_SMTP_USER"], os.environ["WATCH_SMTP_PASSWORD"], os.environ["WATCH_ALERT_TO"])
-        for notice in notices:
-            subject, body = format_notice(notice, _env("WATCH_CONSOLE_URL"))
-            try:
-                mailer.send(subject, body)
-            except MailError as exc:
-                logging.warning("alert e-mail failed, retried next run: %s", exc)
-                continue
-            book.mark_sent(notice, now)
-        save_state({"book": book.state, "failures": failures, "at": now})
+        failures = state.setdefault("failures", {})
+        try:
+            notices = watch_once(now, power, health, verifier(state), book, failures)
+            mailer = Mailer(_env("WATCH_SMTP_HOST", "smtp.gmail.com"), int(_env("WATCH_SMTP_PORT", "587")),
+                            os.environ["WATCH_SMTP_USER"], os.environ["WATCH_SMTP_PASSWORD"],
+                            os.environ["WATCH_ALERT_TO"])
+            for notice in notices:
+                subject, body = format_notice(notice, _env("WATCH_CONSOLE_URL"))
+                try:
+                    mailer.send(subject, body)
+                except MailError as exc:
+                    logging.warning("alert e-mail failed, retried next run: %s", exc)
+                    continue
+                book.mark_sent(notice, now)
+        finally:
+            # Always persist: a lost health counter would mean an outage is never reported.
+            state.update(book=book.state, at=now)
+            blob.save(state)

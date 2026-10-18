@@ -6,12 +6,15 @@
 # Creates one storage account with containers:
 #   audit    audit/ + anchors/ — time-based immutability 365 days, UNLOCKED (removable with Azure management
 #            rights, never with the VM's credentials)
-#   backups  backups/ — deleted after 30 days by a lifecycle rule
+#   backups  backups/ — deleted after 90 days by a lifecycle rule (long enough for a VM left off for weeks)
 #   watcher  the outside watcher's state (only the watcher can write it)
 # and writes SAS URLs (valid 1 year) for the VM into deploy/production/.env.production:
-#   OPS_AUDIT_STORE_URL, OPS_BACKUP_STORE_URL   create + write only: no read, list, delete or overwrite
+#   OPS_AUDIT_STORE_URL, OPS_BACKUP_STORE_URL   create only: no read, list, delete or overwrite
 # The watcher's read/list and state SAS URLs go to deploy/production/secrets/watcher.env (mode 600) for
 # deploy/azure/watcher-deploy.sh.
+#
+# Run this on the owner's machine, NOT on the VM: watcher.env holds the watcher's state credential; root on the VM
+# must never have it (it could silence the outside alerts). Copy only .env.production to the VM.
 set -euo pipefail
 : "${RG:?set RG (resource group)}" "${LOCATION:?set LOCATION}" "${STORAGE:?set STORAGE (storage account name)}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,7 +37,7 @@ POLICY="$(mktemp)"
 trap 'rm -f "$POLICY"' EXIT
 cat > "$POLICY" <<'JSON'
 {"rules": [{"enabled": true, "name": "expire-backups", "type": "Lifecycle",
-  "definition": {"actions": {"baseBlob": {"delete": {"daysAfterModificationGreaterThan": 30}}},
+  "definition": {"actions": {"baseBlob": {"delete": {"daysAfterModificationGreaterThan": 90}}},
                  "filters": {"blobTypes": ["blockBlob"], "prefixMatch": ["backups/backups/"]}}}]}
 JSON
 az storage account management-policy create -g "$RG" --account-name "$STORAGE" --policy "@$POLICY" -o none
@@ -43,8 +46,9 @@ EXPIRY="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc
 BASE="https://$STORAGE.blob.core.windows.net"
 sas() { az storage container generate-sas -n "$1" --permissions "$2" --expiry "$EXPIRY" --https-only -o tsv; }
 
-OPS_AUDIT_STORE_URL="$BASE/audit?$(sas audit cw)" \
-OPS_BACKUP_STORE_URL="$BASE/backups?$(sas backups cw)" \
+# "c" (create) writes new blobs only; without "w" an existing blob can never be overwritten, whatever the client sends.
+OPS_AUDIT_STORE_URL="$BASE/audit?$(sas audit c)" \
+OPS_BACKUP_STORE_URL="$BASE/backups?$(sas backups c)" \
 python3 - "$ENV_FILE" <<'PY'
 import os, sys
 from pathlib import Path
@@ -63,5 +67,6 @@ umask 077
   echo "OWNER_BACKUP_READ_URL=$BASE/backups?$(sas backups rl)"
 } > "$WATCH_ENV"
 chmod 600 "$WATCH_ENV"
-echo "storage account $STORAGE ready: containers audit (immutable 365 d), backups (30 d), watcher."
+echo "storage account $STORAGE ready: containers audit (immutable 365 d), backups (90 d), watcher."
+echo "Copy deploy/production/.env.production to the VM; keep secrets/watcher.env OFF the VM."
 echo "VM SAS URLs written to $ENV_FILE; watcher/owner SAS URLs to $WATCH_ENV (expire $EXPIRY)."

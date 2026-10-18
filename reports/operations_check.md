@@ -7,7 +7,7 @@ Branch `feature/operations`. What was built: `docs/operations.md`.
 | | Result |
 |---|---|
 | Before E (master after D) | 774 passed, 3 xfailed |
-| After E | **865 passed, 3 xfailed** (+91: audit epochs/heads, object stores, shipper, off-box verifier incl. a fully recomputed chain, backup/restore incl. Redis and concurrent writes, alert rules and incidents, mailer, sidecar scheduling, outside watcher, `make_secrets --ops`) |
+| After E | **883 passed, 3 xfailed** (+109: audit epochs/heads, object stores, shipper, off-box verifier incl. a fully recomputed chain, backup/restore incl. Redis and concurrent writes, alert rules and incidents, mailer, sidecar scheduling, outside watcher, `make_secrets --ops`) |
 
 ## Local end-to-end run (no Azure, no Docker)
 
@@ -31,6 +31,20 @@ refused GET, SET, FLUSHALL and CONFIG.
 `scripts/evaluate.py --skip-injection --skip-anomaly` on this branch compared with `reports/evaluation.json` on
 `master`: `gateway.{rules,ml}.{decisions, per_category, prevention, n_traces}` are **identical** (1,000 traces each).
 E adds nothing to the request path.
+
+## Final review
+
+A fresh reviewer read the whole branch ("not ready: with fixes"). Fixed, each with a test that failed first: the
+outside watcher's live check failing (exactly when the gateway is down) no longer hides `gateway_down`, and its state is
+saved even on errors; the `ops-state` directory exists and belongs to the container user; no job error (Redis, SQLite,
+I/O) can stop the sidecar; chain heads, the epoch check and row reads each use one SQLite snapshot, so a concurrent
+append or reset can never plant a false anchor or misfile rows in the immutable store; VM-side alert rules follow a
+saved audit-row cursor (rows written while the gateway starts or while the sidecar restarts are no longer missed); the
+watcher reports a change of the live epoch from outside; an alert whose e-mail could not be sent is kept until it is
+delivered; closed epochs are verified once; no SAS URL appears in settings errors or watcher errors. Script and doc
+fixes: create-only SAS (no overwrite permission), 90-day backup retention, a safe restore procedure, storage setup
+run off the VM, and restarting Redis after `make_secrets.py --ops`. The local end-to-end run was repeated after the
+fixes with the same result.
 
 ## Azure deployment — configured, not run
 

@@ -18,7 +18,7 @@ Because the VM is normally stopped, none of this treats a stopped VM as a fault:
 |---|---|---|
 | Ops sidecar (`python -m app.ops.sidecar`) | Container on the VM, started by `deploy/production/docker-compose.ops.yml` | Ships audit rows to the off-box store every 30 s; anchors chain heads every 5 min; runs backups (see §4); evaluates alert rules every 60 s; sends alert e-mail over SMTP. |
 | Watcher (`deploy/azure/watcher/`, Azure Function, every 5 min) | Outside the VM, Consumption plan | Reads the VM power state (Reader role on that VM only), calls `/healthz`, verifies the off-box audit copy, and raises `gateway_down`, `audit_integrity` and `vm_left_running`. |
-| Storage account | Azure Blob | Container `audit`: prefixes `audit/` and `anchors/`, unlocked time-based immutability of 365 days. Container `backups`: deleted after 30 days by a lifecycle rule. Container `watcher`: the watcher's state. |
+| Storage account | Azure Blob | Container `audit`: prefixes `audit/` and `anchors/`, unlocked time-based immutability of 365 days. Container `backups`: deleted after 90 days by a lifecycle rule. Container `watcher`: the watcher's state. |
 
 The sidecar runs as a separate container with the `gateway-data` volume (audit store), `redis-data` (read-only, for `dump.rdb`) and its own `ops-state` volume (shipping cursor, incident book, backup schedule). Nothing in it is on the gateway's request path. `stop_grace_period` is 150 s so the shutdown backup can finish.
 
@@ -40,7 +40,7 @@ A cursor in `ops-state/cursor.json` records how far the shipper has got, so a re
 python scripts/verify_offbox.py --store URL [--live-url URL --api-key-file FILE]
 ```
 
-**Honest caveat.** The immutability policy is *unlocked*. Someone with Azure management rights on the subscription — not the VM's credentials — could remove the policy and then alter or delete objects. The design raises that bar, it does not remove it. What the VM's credentials cannot do: the SAS URLs written into `deploy/production/.env.production` grant only create and write on the `audit` and `backups` containers, and the store refuses overwrites (`If-None-Match: *`). Root on the VM can therefore add misleading objects, but cannot change or delete existing ones, and cannot read the off-box copy.
+**Honest caveat.** The immutability policy is *unlocked*. Someone with Azure management rights on the subscription — not the VM's credentials — could remove the policy and then alter or delete objects. The design raises that bar, it does not remove it. What the VM's credentials cannot do: the SAS URLs written into `deploy/production/.env.production` grant only *create* on the `audit` and `backups` containers (no read, list, write-over or delete; the client also sends `If-None-Match: *`). Root on the VM can therefore add misleading objects, but cannot change or delete existing ones, and cannot read the off-box copy.
 
 ## 4. Backups
 
@@ -58,7 +58,7 @@ python scripts/verify_offbox.py --store URL [--live-url URL --api-key-file FILE]
 
 Backups go to the `backups` container. **Secrets are not backed up.** Keep an offline copy of `deploy/production/.env.production` and `deploy/production/secrets/` somewhere outside the VM; without them a restored gateway cannot authenticate or send alerts.
 
-**Retention:** the lifecycle rule deletes backup blobs 30 days after modification.
+**Retention:** the lifecycle rule deletes backup blobs 90 days after they were written. Backups are only taken while the VM runs, so a VM left off for more than 90 days ends up with none: start it (a backup runs at start-up) before that happens.
 
 ## 5. Restore
 
@@ -76,17 +76,32 @@ python scripts/restore.py --store URL --id ID --to EMPTY_DIR [--offbox AUDIT_URL
 
 The script verifies the object checksums, the hash chains in the restored database, the manifest chain heads, and — with `--offbox` — that the restored rows agree with the off-box copy. It refuses to write into a non-empty directory.
 
-Then, **with the stack stopped** (`docker compose ... stop gateway ops`), copy the files into the volumes. Replace `DIR` with the directory the restore wrote to; Compose prefixes volume names with the project name (`docker volume ls` shows them, e.g. `mcp-security-gateway_gateway-data`):
+Then put the files in place **with the stack stopped** (`docker compose ... stop gateway ops redis`). Compose
+prefixes volume names with the project name (`docker volume ls` shows them, e.g. `mcp-security-gateway_gateway-data`).
+Replace `DIR` with the directory the restore wrote to:
 
 ```
-docker run --rm -v mcp-security-gateway_gateway-data:/dst -v DIR:/src alpine \
-    cp /src/audit_events.db /dst/audit_events.db
+# Audit store: remove a stale write-ahead log first (it would be replayed onto the restored file) and give the
+# files to the gateway user (uid 10001), also on a fresh volume after a disk loss.
+docker run --rm -v mcp-security-gateway_gateway-data:/dst -v DIR:/src alpine sh -c \
+  'rm -f /dst/audit_events.db-wal /dst/audit_events.db-shm && cp /src/audit_events.db /dst/ && chown -R 10001:10001 /dst'
 
-docker run --rm -v mcp-security-gateway_redis-data:/dst -v DIR:/src alpine \
-    cp /src/dump.rdb /dst/dump.rdb
+# Redis runs with appendonly yes, which ignores dump.rdb while an AOF directory exists: replace both.
+docker run --rm -v mcp-security-gateway_redis-data:/dst -v DIR:/src alpine sh -c \
+  'rm -rf /dst/appendonlydir && cp /src/redis-dump.rdb /dst/dump.rdb && chown 999:1000 /dst/dump.rdb'
 ```
 
-Start the stack again and check that the local chain verifies: `GET /audit/verify` on the console API.
+Start Redis once with the snapshot as its source and switch the AOF back on, then start the rest:
+
+```
+docker compose ... run --rm -d --name redis-restore redis \
+  redis-server --appendonly no --aclfile /usr/local/etc/redis/users.acl
+docker exec redis-restore redis-cli --user ops --pass "$REDIS_ADMIN_PASSWORD" CONFIG SET appendonly yes
+docker stop redis-restore            # the AOF now holds the restored data
+docker compose ... up -d
+```
+
+Check that the local chain verifies: `GET /audit/verify` on the API.
 
 **Restore drill.** Do this into a scratch directory (never over the live volumes) after the initial setup and after every upgrade, so you know the backups are restorable and the restore procedure is still correct.
 
@@ -123,7 +138,7 @@ If e-mail is not configured (no alert address, SMTP user or password file), aler
    python deploy/production/make_secrets.py --ops
    ```
 
-   It asks for the alert address, the SMTP account and the Gmail app password. The Google account needs 2-step verification, and the app password is stored only in `deploy/production/secrets/ops_smtp_password` (a Docker secret; mode 644 because Docker bind-mounts the file and the container user must read it — the directory is git-ignored and the VM has one user). This also creates the Redis `backup` ACL user.
+   It asks for the alert address, the SMTP account and the Gmail app password. It rewrites `users.acl` with the new Redis `backup` user: restart Redis afterwards (`docker compose ... restart redis`), otherwise backups fail with an authentication error and `backup_failed` is e-mailed. The Google account needs 2-step verification, and the app password is stored only in `deploy/production/secrets/ops_smtp_password` (a Docker secret; mode 644 because Docker bind-mounts the file and the container user must read it — the directory is git-ignored and the VM has one user). This also creates the Redis `backup` ACL user.
 
 2. Create the storage account and the SAS URLs:
 
@@ -131,7 +146,7 @@ If e-mail is not configured (no alert address, SMTP user or password file), aler
    RG=... LOCATION=... STORAGE=... deploy/azure/storage-setup.sh
    ```
 
-   Idempotent. It writes `OPS_AUDIT_STORE_URL` and `OPS_BACKUP_STORE_URL` into `deploy/production/.env.production`, and the watcher's read and state SAS URLs into `deploy/production/secrets/watcher.env` (mode 600).
+   Run it on your own machine, **not on the VM**. Idempotent. It writes `OPS_AUDIT_STORE_URL` and `OPS_BACKUP_STORE_URL` into `deploy/production/.env.production` (copy that file to the VM), and the watcher's read and state SAS URLs into `deploy/production/secrets/watcher.env` (mode 600), which must never reach the VM: with it, root on the VM could rewrite the watcher's state and silence the outside alerts.
 
 3. Start the stack with the ops overlay:
 
@@ -167,7 +182,7 @@ OPS_STORE_DIR=file:///path
 
 ## 8. Costs and limits
 
-- Storage: a few small objects per day; the bill is cents per month. Backups are deleted after 30 days, which bounds growth.
+- Storage: a few small objects per day; the bill is cents per month. Backups are deleted after 90 days, which bounds growth.
 - Azure Function: the watcher runs every 5 minutes, about 8,600 runs per month, which fits inside the free Consumption grant. The Function's own storage account is the only other cost.
 - SAS tokens expire after 1 year. When they do, shipping and the watcher stop; rerun `deploy/azure/storage-setup.sh` to reissue them (see `docs/operations-rotation.md`).
 - If the student subscription is disabled, the watcher stops running and there are no outside alerts; off-box shipping also stops. The gateway itself keeps working while the VM is running.

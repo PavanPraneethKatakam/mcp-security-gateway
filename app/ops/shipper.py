@@ -66,21 +66,33 @@ class AuditShipper:
 
     # ------------------------------------------------------------------ shipping
     def ship_once(self) -> int:
-        """Ship every row not yet shipped. Returns the number of rows shipped; store errors propagate."""
-        epoch = self._sync_epoch()
+        """Ship every row not yet shipped. Returns the number of rows shipped; store errors propagate.
+
+        The epoch check and the row read share one snapshot, so a reset landing mid-run can never file rows of the
+        new epoch under the old one; shipping then continues in the new epoch."""
         shipped = 0
-        for table in TABLES:
-            while True:
-                rows = self.db.rows_after(table, int(self.cursor["tables"].get(table, 0)), self.batch)
-                if not rows:
+        while True:
+            epoch = self._sync_epoch()
+            moved = False
+            for table in TABLES:
+                while True:
+                    with self.db.read_snapshot():
+                        if self.db.epoch != epoch:
+                            moved = True
+                            break
+                        rows = self.db.rows_after(table, int(self.cursor["tables"].get(table, 0)), self.batch)
+                    if not rows:
+                        break
+                    first, last = rows[0]["rowid"], rows[-1]["rowid"]
+                    body = "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode()
+                    self._put(f"audit/{epoch}/{table}/{first:012d}-{last:012d}.jsonl", body)
+                    self.cursor["tables"][table] = last
+                    self._save()
+                    shipped += len(rows)
+                if moved:
                     break
-                first, last = rows[0]["rowid"], rows[-1]["rowid"]
-                body = "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode()
-                self._put(f"audit/{epoch}/{table}/{first:012d}-{last:012d}.jsonl", body)
-                self.cursor["tables"][table] = last
-                self._save()
-                shipped += len(rows)
-        return shipped
+            if not moved:
+                return shipped
 
     def backlog_age(self, now: float) -> float:
         """Seconds since the oldest row that has not been shipped (0 when caught up)."""
@@ -95,9 +107,12 @@ class AuditShipper:
 
     # ------------------------------------------------------------------ anchors
     def anchor_once(self, now: float) -> str | None:
-        """Write the current chain heads when they changed or ``anchor_every`` seconds passed."""
-        epoch = self._sync_epoch()
+        """Write the current chain heads when they changed or ``anchor_every`` seconds passed. The object is filed
+        under the epoch read in the same snapshot as the heads."""
         heads = self.db.heads()
+        epoch = heads["epoch"]
+        if self.cursor.get("epoch") != epoch:
+            self._sync_epoch()
         last = self.cursor.get("anchor")
         if last and last.get("heads") == heads and now - last.get("at", 0) < self.anchor_every:
             return None

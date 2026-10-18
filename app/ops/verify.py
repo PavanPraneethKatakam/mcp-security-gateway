@@ -25,6 +25,7 @@ class VerifyResult:
     problems: list[str] = field(default_factory=list)
     epochs: dict[str, dict[str, int]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    live_epoch: str | None = None
 
 
 def _epochs(store: ObjectStore) -> list[str]:
@@ -82,10 +83,14 @@ def _hash_at(hashes: list[str], rows: int) -> str | None:
     return hashes[rows - 1] if rows <= len(hashes) else None
 
 
-def verify_offbox(store: ObjectStore, live_heads: LiveHeads | None = None) -> VerifyResult:
+def verify_offbox(store: ObjectStore, live_heads: LiveHeads | None = None,
+                  skip_epochs: set[str] | None = None) -> VerifyResult:
+    """``skip_epochs``: epochs already verified and closed (their objects are immutable) — not re-read."""
     result = VerifyResult(ok=True)
     chains: dict[str, dict[str, list[str]]] = {}
     for epoch in _epochs(store):
+        if skip_epochs and epoch in skip_epochs:
+            continue
         chains[epoch] = {t: _table_chain(store, epoch, t, result.problems) for t in TABLES}
         result.epochs[epoch] = {t: len(h) for t, h in chains[epoch].items()}
         highest = {t: 0 for t in TABLES}
@@ -105,9 +110,16 @@ def verify_offbox(store: ObjectStore, live_heads: LiveHeads | None = None) -> Ve
                 if rows < highest[t]:
                     result.problems.append(f"anchor {name}: {t} row count decreased ({highest[t]} -> {rows})")
                 highest[t] = max(highest[t], rows)
+                if anchor.get("epoch", epoch) != epoch:
+                    result.problems.append(f"anchor {name}: epoch in the body does not match its path")
+                    break
                 shipped = _hash_at(chains[epoch][t], rows)
                 if shipped is not None and shipped != chain:
                     result.problems.append(f"anchor {name}: {t} disagrees with the shipped chain at row {rows}")
+        for t in TABLES:
+            if highest[t] > len(chains[epoch][t]):
+                result.notes.append(f"epoch {epoch}: anchors record {highest[t]} {t} rows, "
+                                    f"{highest[t] - len(chains[epoch][t])} never shipped (yet)")
     if live_heads is not None:
         _check_live(live_heads, chains, result)
     result.ok = not result.problems
@@ -117,6 +129,7 @@ def verify_offbox(store: ObjectStore, live_heads: LiveHeads | None = None) -> Ve
 def _check_live(live_heads: LiveHeads, chains: dict[str, dict[str, list[str]]], result: VerifyResult) -> None:
     heads = live_heads(None)
     epoch = heads.get("epoch")
+    result.live_epoch = epoch
     if epoch not in chains:
         result.notes.append(f"live epoch {epoch} not shipped yet")
         return

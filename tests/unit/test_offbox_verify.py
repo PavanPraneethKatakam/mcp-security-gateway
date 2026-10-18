@@ -150,3 +150,38 @@ def test_cli_exit_codes(env, capsys):
     rewrite(remote, first_audit_object(remote, db.epoch), lambda b: b.replace(b'"p0"', b'"x"'))
     assert main(["--store", f"file://{remote.root}"]) == 1
     assert "PROBLEM" in capsys.readouterr().out
+
+
+def test_live_epoch_is_reported(env):
+    db, remote, _, _ = env
+    assert verify_offbox(remote, live_heads=live(db)).live_epoch == db.epoch
+
+
+def test_skip_epochs_reads_nothing_for_them(env):
+    db, remote, ship, _ = env
+    old = db.epoch
+    db.clear()
+    db.audit("admin_reset", principal="admin")
+    ship.ship_once()
+    reads: list[str] = []
+
+    class Counting:
+        def get(self, name):
+            reads.append(name)
+            return remote.get(name)
+
+        def list(self, prefix):
+            return remote.list(prefix)
+
+    result = verify_offbox(Counting(), skip_epochs={old})
+    assert result.ok and old not in result.epochs and not any(old in n for n in reads)
+
+
+def test_closed_epoch_with_unshipped_anchor_rows_is_noted(env):
+    db, remote, ship, _ = env
+    old = db.epoch
+    db.audit("auth_failure", principal="late", reason="x")      # anchored but never shipped, then reset
+    ship.anchor_once(5000.0)
+    db.clear()
+    result = verify_offbox(remote, live_heads=live(db))
+    assert result.ok and any(old in n and "never shipped" in n for n in result.notes)

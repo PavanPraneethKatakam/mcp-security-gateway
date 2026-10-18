@@ -61,10 +61,10 @@ class Notice:
     dedupe: str = ""
 
 
-def _rows(conn: sqlite3.Connection, kinds: list[str], after: float) -> list[dict[str, Any]]:
+def _rows(conn: sqlite3.Connection, kinds: list[str], after: float, column: str = "ts") -> list[dict[str, Any]]:
     marks = ",".join("?" * len(kinds))
     cur = conn.execute(f"SELECT ts, kind, principal, event_id, approval_id, data FROM audit_log "  # noqa: S608
-                       f"WHERE kind IN ({marks}) AND ts > ? ORDER BY ts", (*kinds, after))
+                       f"WHERE kind IN ({marks}) AND {column} > ? ORDER BY seq", (*kinds, after))
     out = []
     for ts, kind, principal, event_id, approval_id, data in cur:
         try:
@@ -86,25 +86,63 @@ def _describe(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def observe_vm(db_path: Path, now: float, *, since: float, production: bool, backlog_age: float,
+def _connect(db_path: Path) -> sqlite3.Connection:
+    # Read-only intent, but not mode=ro: WAL readers need the -shm file. Autocommit; reads are wrapped in BEGIN.
+    return sqlite3.connect(f"file:{db_path}?mode=rw", uri=True, timeout=10.0, isolation_level=None)
+
+
+def _epoch(conn: sqlite3.Connection) -> str | None:
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key='epoch'").fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return row[0] if row else None
+
+
+def start_cursor(db_path: Path, started_at: float, lookback: float = 600.0) -> dict[str, Any]:
+    """Where event rules start on a sidecar with no saved cursor: rows from ``lookback`` seconds before start on
+    (the gateway writes e.g. credential_expiring while it starts, before the sidecar is up)."""
+    if not Path(db_path).is_file():
+        return {"epoch": None, "seq": 0}
+    conn = _connect(db_path)
+    try:
+        conn.execute("BEGIN")
+        epoch = _epoch(conn)
+        row = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM audit_log WHERE ts < ?",
+                           (started_at - lookback,)).fetchone()
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    return {"epoch": epoch, "seq": int(row[0])}
+
+
+def observe_vm(db_path: Path, now: float, *, cursor: dict[str, Any], production: bool, backlog_age: float,
                last_backup: float | None, last_backup_error: str | None, running_since: float,
                thresholds: Thresholds) -> list[Observation]:
-    """Active observations for every VM-side rule. ``since`` = time of the previous evaluation."""
+    """Active observations for every VM-side rule. ``cursor`` ({"epoch", "seq"}) marks the last audit row already
+    evaluated by the event rules and is advanced in place; a new epoch (reset) starts again from its first row."""
     t = thresholds
     out: list[Observation] = []
     if not Path(db_path).is_file():
         return out
-    conn = sqlite3.connect(f"file:{db_path}?mode=rw", uri=True, timeout=10.0)
+    conn = _connect(db_path)
     try:
+        conn.execute("BEGIN")                     # one consistent snapshot for every query below
+        epoch = _epoch(conn)
+        if cursor.get("epoch") != epoch:
+            cursor.update(epoch=epoch, seq=0)
         burst = _rows(conn, ["auth_failure"], now - t.auth_burst_window)
         if len(burst) >= t.auth_burst_count:
             clients = Counter(str(r["data"].get("client", "?")) for r in burst).most_common(3)
             out.append(Observation("auth_failure_burst", True,
                                    f"{len(burst)} failed authentications in the last {int(t.auth_burst_window // 60)} "
                                    "min; top clients: " + ", ".join(f"{c} ({n})" for c, n in clients)))
-        new = _rows(conn, [*EVENT_RULES, "credential_expiring", "admin_reset"], since)
+        new = _rows(conn, [*EVENT_RULES, "credential_expiring", "admin_reset"], int(cursor.get("seq", 0)), "seq")
+        last = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM audit_log").fetchone()[0]
+        conn.execute("COMMIT")
     finally:
         conn.close()
+    cursor["seq"] = max(int(cursor.get("seq", 0)), int(last))
     for kind, key in EVENT_RULES.items():
         rows = [r for r in new if r["kind"] == kind]
         if rows:
@@ -169,10 +207,10 @@ class IncidentBook:
         for iid, inc in list(incidents.items()):
             quiet = now - inc["last_seen"] > self.t.resolve_after
             if not inc["notified"]:
-                if quiet:
-                    del incidents[iid]                # cleared before it could be announced: no e-mail
-                else:
-                    notices.append(Notice("started", inc["key"], inc["detail"], inc["dedupe"]))
+                # Kept until its "started" e-mail goes out, even after the condition cleared (an SMTP outage must
+                # not lose a security alert); the resolution follows on the next evaluation.
+                detail = inc["detail"] + ("\n\n(already cleared; this alert could not be sent earlier)" if quiet else "")
+                notices.append(Notice("started", inc["key"], detail, inc["dedupe"]))
             elif quiet:
                 notices.append(Notice("resolved", inc["key"], inc["detail"], inc["dedupe"]))
             elif now - (inc["reminded_at"] or inc["started_at"]) > self.t.reminder_for(inc["key"]):

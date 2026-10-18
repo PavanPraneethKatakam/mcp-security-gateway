@@ -68,7 +68,8 @@ def test_body_never_contains_secrets(tmp_path):
     before = time.time()
     db.audit("approval_replay_attempt", principal="op", approval_id="a1", event_id="e1",
              attempted="approve", token="Bearer eyJsecret.token.value", parameters={"query": "SELECT ssn FROM x"})
-    (o,) = [o for o in observe_vm(db.path, time.time(), since=before - 1, production=True, backlog_age=0,
+    (o,) = [o for o in observe_vm(db.path, time.time(), cursor={"epoch": db.epoch, "seq": 0}, production=True,
+                                  backlog_age=0,
                                   last_backup=time.time(), last_backup_error=None, running_since=time.time(),
                                   thresholds=Thresholds()) if o.key == "approval_replay"]
     _, body = format_notice(Notice("started", o.key, o.detail), None)

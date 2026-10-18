@@ -23,6 +23,8 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 import uuid
 from pathlib import Path
 from typing import Any
@@ -74,7 +76,7 @@ class EventStore:
                                      isolation_level=None)   # explicit transactions only
         self._conn.execute("PRAGMA busy_timeout=10000")
         self._conn.execute("PRAGMA journal_mode=WAL")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()        # re-entrant: read_snapshot() wraps the other readers
         with self._lock:
             self._migrate_legacy()
             self._create()
@@ -252,6 +254,17 @@ class EventStore:
         with self._lock:
             return list(self._iter_rows(table, rowid, limit))
 
+    @contextmanager
+    def read_snapshot(self) -> Iterator[None]:
+        """One read transaction: every read inside sees the same database state, even while another process (the
+        gateway, for the ops sidecar) appends or resets."""
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                yield
+            finally:
+                self._conn.execute("COMMIT")
+
     @property
     def epoch(self) -> str:
         with self._lock:
@@ -259,7 +272,7 @@ class EventStore:
 
     def heads(self) -> dict[str, Any]:
         """Chain head of every table: row count, last rowid, last chain hash (GENESIS when empty)."""
-        with self._lock:
+        with self.read_snapshot():
             epoch = self._conn.execute("SELECT value FROM meta WHERE key='epoch'").fetchone()[0]
             tables = {}
             for table in TABLES:

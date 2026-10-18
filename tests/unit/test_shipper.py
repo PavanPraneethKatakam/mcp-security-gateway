@@ -139,3 +139,53 @@ def test_anchor_only_when_changed_or_due(env):
     assert s.anchor_once(1020.0) is not None                 # changed
     assert s.anchor_once(1020.0 + 299) is None
     assert s.anchor_once(1020.0 + 300) is not None           # due after 5 min
+
+
+def test_reset_during_shipping_never_misfiles_rows(env, monkeypatch):
+    """A reset (plus new traffic) landing between reading the epoch and reading rows must not file new-epoch rows
+    under the old epoch."""
+    db, store, tmp = env
+    audit(db, 3)
+    s = shipper(env)
+    s.ship_once()
+    old = db.epoch
+    audit(db, 1, start=3)                                      # row 4 of the old epoch, not shipped yet
+    gateway = EventStore(tmp / "audit.db")                     # the gateway's own connection
+    original = EventStore.rows_after
+    fired = []
+
+    def interleave(self, table, rowid, limit):
+        if self is s.db and table == "audit_log" and not fired:
+            fired.append(1)
+            gateway.clear()
+            for i in range(6):
+                gateway.audit("auth_failure", principal=f"new{i}", reason="x")
+        return original(self, table, rowid, limit)
+
+    monkeypatch.setattr(EventStore, "rows_after", interleave)
+    s.ship_once()
+    monkeypatch.undo()
+    s.ship_once()
+    from app.ops.verify import verify_offbox
+    result = verify_offbox(store)
+    assert fired and result.ok, result.problems
+    assert shipped_rowids(store, old, "audit_log") == [1, 2, 3, 4]
+
+
+def test_anchor_is_filed_under_the_epoch_of_its_heads(env, monkeypatch):
+    db, store, tmp = env
+    audit(db, 2)
+    s = shipper(env)
+    s.ship_once()
+    gateway = EventStore(tmp / "audit.db")
+    original = EventStore.heads
+
+    def reset_first(self):
+        if self is s.db:
+            gateway.clear()
+        return original(self)
+
+    monkeypatch.setattr(EventStore, "heads", reset_first)
+    name = s.anchor_once(1000.0)
+    monkeypatch.undo()
+    assert name.split("/")[1] == json.loads(store.get(name))["epoch"]

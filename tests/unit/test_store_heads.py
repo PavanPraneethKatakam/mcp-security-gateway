@@ -79,3 +79,25 @@ def test_audit_heads_endpoint():
         assert re.fullmatch(r"[0-9a-f]{64}", body["at"]["audit_log"]) and body["at"]["events"] == GENESIS
         assert client.get("/audit/heads", params={"at": "bogus:1"}).status_code == 400
         assert client.get("/audit/heads", params={"at": "events:x"}).status_code == 400
+
+
+def test_heads_is_a_snapshot_across_processes(tmp_path, monkeypatch):
+    """A gateway append committed between heads()'s statements must not pair row N with the hash of row N+1."""
+    reader = EventStore(tmp_path / "a.db")
+    writer = EventStore(tmp_path / "a.db")                     # another process in production
+    writer.audit("auth_failure", principal="p0", reason="x")
+    original = EventStore._last_chain
+    fired = []
+
+    def interleave(self, table):
+        if self is reader and table == "audit_log" and not fired:
+            fired.append(1)
+            writer.audit("auth_failure", principal="p1", reason="x")
+        return original(self, table)
+
+    monkeypatch.setattr(EventStore, "_last_chain", interleave)
+    heads = reader.heads()
+    monkeypatch.undo()
+    assert fired
+    n = heads["tables"]["audit_log"]["rows"]
+    assert heads["tables"]["audit_log"]["chain_hash"] == reader.chain_at("audit_log", n)

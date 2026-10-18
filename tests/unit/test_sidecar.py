@@ -139,3 +139,66 @@ def test_settings_require_a_store(tmp_path):
     with pytest.raises(ValueError, match="store"):
         OpsSettings(db_path=tmp_path / "a.db", state_dir=tmp_path / "s", store_dir=None,
                     audit_store_url=None, backup_store_url=None)
+
+
+def test_redis_errors_never_stop_alerts(env, tmp_path):
+    """A Redis that refuses the backup user (e.g. users.acl not reloaded) must not kill the sidecar or its alerts."""
+    import time
+
+    db, settings, mailer, _ = env
+    settings = settings.model_copy(update={"redis_url": "redis://backup:x@127.0.0.1:1/0"})
+    real = time.time()
+    s = Sidecar(settings, mailer=mailer, started_at=real)
+    db.audit("approval_replay_attempt", principal="op", approval_id="a1")
+    s.tick(real + 1)
+    assert s.state["last_backup_error"] and s.state["last_attempt"] == real + 1
+    assert "[mcp-gateway] approval_replay started" in [m[0] for m in mailer.sent]
+
+
+def test_unexpected_job_errors_are_contained(env, monkeypatch):
+    import sqlite3
+
+    s = make(env)
+    monkeypatch.setattr(s.shipper, "ship_once", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("no such table")))
+    monkeypatch.setattr(s.shipper, "anchor_once", lambda now: (_ for _ in ()).throw(ValueError("odd")))
+    s.tick(T0)                                                 # no exception
+
+
+def test_unwritable_state_does_not_crash_backup(env, monkeypatch):
+    s = make(env)
+    monkeypatch.setattr(Sidecar, "_save", lambda self: (_ for _ in ()).throw(PermissionError("read-only volume")))
+    s.backup(T0)                                               # no exception
+
+
+def test_image_prepares_a_writable_ops_state_dir():
+    from pathlib import Path
+
+    lines = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text().splitlines()
+    assert any("mkdir -p" in ln and "/app/ops-state" in ln for ln in lines)
+    assert any("chown -R gateway:gateway" in ln and "/app/ops-state" in ln for ln in lines)
+
+
+def test_alert_rows_written_before_start_and_during_restart_are_seen(env):
+    import time
+
+    db, settings, mailer, _ = env
+    real = time.time()
+    db.audit("credential_expiring", principal="gateway", key="bot", expires_at=1.0)   # gateway start-up
+    s = Sidecar(settings, mailer=mailer, started_at=real + 5)
+    s.tick(real + 6)
+    assert "[mcp-gateway] credential_expiring started (bot)" in [m[0] for m in mailer.sent]
+    db.audit("self_approval_attempt", principal="alice")                              # sidecar down
+    again = Sidecar(settings, mailer=mailer, started_at=real + 100)
+    again.tick(real + 101)
+    subjects = [m[0] for m in mailer.sent]
+    assert subjects.count("[mcp-gateway] self_approval started") == 1
+    assert subjects.count("[mcp-gateway] credential_expiring started (bot)") == 1     # not sent twice
+
+
+def test_settings_errors_never_echo_store_urls(monkeypatch):
+    monkeypatch.setenv("OPS_AUDIT_STORE_URL", "https://acct.blob.core.windows.net/audit?sv=1&sig=SECRETSIG")
+    monkeypatch.delenv("OPS_BACKUP_STORE_URL", raising=False)
+    monkeypatch.delenv("OPS_STORE_DIR", raising=False)
+    with pytest.raises(ValueError) as err:
+        OpsSettings()
+    assert "SECRETSIG" not in str(err.value) and "sig=" not in str(err.value)

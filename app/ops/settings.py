@@ -10,7 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class OpsSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="OPS_", extra="ignore")
+    # hide_input_in_errors: a validation error must never print a SAS URL into the logs.
+    model_config = SettingsConfigDict(env_prefix="OPS_", extra="ignore", hide_input_in_errors=True)
 
     db_path: Path = Path("/app/data/audit_events.db")
     state_dir: Path = Path("/app/ops-state")

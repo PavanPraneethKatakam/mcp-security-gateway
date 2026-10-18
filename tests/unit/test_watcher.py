@@ -121,3 +121,61 @@ def test_function_power_state_parsing(statuses, expected):
     status, since = parse_power({"statuses": statuses})
     assert status == expected[0]
     assert since == (pytest.approx(expected[1]) if expected[1] else None)
+
+
+def test_verify_error_does_not_hide_an_outage(run):
+    """The live chain check fails exactly when the gateway is down; that must not stop gateway_down."""
+    world, step = run
+    world.healthy = False
+
+    def broken_verify():
+        raise RuntimeError("GET /audit/heads: ConnectError")
+
+    world.verify = broken_verify
+    assert step(T0) == []
+    assert step(T0 + 300) == [("started", "gateway_down")]
+
+
+def test_verify_skipped_while_unhealthy(run):
+    world, step = run
+    calls = []
+    world.healthy = False
+    original = world.verify
+    world.verify = lambda: calls.append(1) or original()
+    step(T0)
+    assert calls == []
+
+
+def test_live_epoch_change_is_reported_from_outside(run):
+    world, step = run
+    world.verify = lambda: VerifyResult(ok=True, live_epoch="a" * 32)
+    assert step(T0) == []
+    world.verify = lambda: VerifyResult(ok=True, live_epoch="b" * 32)
+    assert step(T0 + 300) == [("started", "audit_reset")]
+
+
+def test_state_blob_round_trip_and_hidden_sas():
+    import httpx
+
+    from app.ops.watcher import StateBlob
+
+    blobs: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "fail" in request.url.path:
+            return httpx.Response(403, request=request)
+        key = request.url.path
+        if request.method == "PUT":
+            blobs[key] = request.content
+            return httpx.Response(201, request=request)
+        return httpx.Response(200, content=blobs[key], request=request) if key in blobs else httpx.Response(404)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    blob = StateBlob("https://acct.blob.core.windows.net/watcher?sv=1&sig=SECRET", client=client)
+    assert blob.load() == {}
+    blob.save({"failures": {"health": 1}})
+    assert blob.load() == {"failures": {"health": 1}}
+    bad = StateBlob("https://acct.blob.core.windows.net/fail?sv=1&sig=SECRET", client=client)
+    with pytest.raises(RuntimeError) as err:
+        bad.load()
+    assert "SECRET" not in str(err.value) and "sig=" not in str(err.value)
