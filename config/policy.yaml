@@ -4,7 +4,7 @@
 # values, inconsistent manifests, unsafe override floors or duplicate keys stop the gateway (fail closed).
 # `version` plus a SHA-256 of the validated content form the policy_version recorded on every event.
 
-version: "2026.10-2"
+version: "2026.10-3"
 
 # ---------------------------------------------------------------------------
 # Tool risk registry (dimension 1). base_risk is the static baseline in [0,1].
@@ -239,3 +239,17 @@ output_guard:
 argument_policy:
   require_rules_at: 0.5
   schema_file: config/schema.sql
+
+# ---------------------------------------------------------------------------
+# Who may sign in to the console and with which role (OIDC; enabled by GATEWAY_OIDC_ISSUER).
+# The highest mapped role wins; a token with no mapped group is refused (403). OIDC never grants `agent`.
+# ---------------------------------------------------------------------------
+identity:
+  oidc:
+    groups_claim: groups
+    role_map:
+      gateway-admins: admin
+      gateway-operators: operator
+      gateway-viewers: viewer
+    max_token_age_seconds: 3600
+    require_for_approvals: true

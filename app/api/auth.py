@@ -37,6 +37,7 @@ from typing import Any
 
 from fastapi import Request
 
+from app.api.oidc import OIDCError, OIDCVerifier, looks_like_jwt
 from app.config import AGENT_ID_PATTERN, Settings
 from app.telemetry.metrics import metrics
 
@@ -188,7 +189,18 @@ class Authenticator:
         self.dev_role = None if (self.production or settings.dev_local_role == "none") else settings.dev_local_role
         self.dev_networks = [] if self.production else [
             ipaddress.ip_network(c.strip(), strict=False) for c in settings.dev_trusted_cidrs.split(",") if c.strip()]
-        if self.production and not self.keys:
+        ident = (policy.identity if policy is not None else {}).get("oidc", {})
+        self.role_map: dict[str, str] = dict(ident.get("role_map", {}))
+        self.oidc: OIDCVerifier | None = None
+        if settings.oidc_enabled:
+            if not settings.oidc_audience:
+                raise RuntimeError("GATEWAY_OIDC_AUDIENCE is required when GATEWAY_OIDC_ISSUER is set")
+            if not self.role_map:
+                raise RuntimeError("identity.oidc.role_map must map at least one group when OIDC is enabled")
+            self.oidc = OIDCVerifier(settings.oidc_issuer, settings.oidc_audience, jwks_uri=settings.oidc_jwks_uri,
+                                     groups_claim=ident.get("groups_claim", "groups"),
+                                     max_token_age=int(ident.get("max_token_age_seconds", 3600)))
+        if self.production and not self.keys and self.oidc is None:
             raise RuntimeError("production mode requires at least one API key (GATEWAY_API_KEYS or GATEWAY_API_KEYS_FILE)")
         self._warn_expiring()
 
@@ -255,6 +267,8 @@ class Authenticator:
         token = token.strip()
         if scheme.lower() != "bearer" or not token or " " in token:
             raise AuthError(401, "malformed authorization header")
+        if looks_like_jwt(token):                # a JWT is never retried as an API key
+            return self._oidc_principal(token)
         if not _TOKEN_RE.match(token):
             raise AuthError(401, "malformed bearer token")
         digest = hash_key(token)
@@ -270,3 +284,16 @@ class Authenticator:
         if match.expires_at is not None and now >= match.expires_at:
             raise AuthError(401, "expired credentials")
         return Principal(match.name, match.role, match.agent_id, "api_key", owner=match.owner)
+
+    def _oidc_principal(self, token: str) -> Principal:
+        if self.oidc is None:
+            raise AuthError(401, "invalid credentials")
+        try:
+            ident = self.oidc.verify(token)
+        except OIDCError as exc:
+            raise AuthError(exc.status, exc.reason) from exc
+        roles = [self.role_map[g] for g in ident.groups if g in self.role_map]
+        if not roles:
+            raise AuthError(403, "no role for this identity")
+        role = max(roles, key=ROLE_LEVEL.__getitem__)
+        return Principal(ident.email or ident.subject, role, via="oidc", subject=ident.subject, email=ident.email)

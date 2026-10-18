@@ -94,6 +94,15 @@ class Settings(BaseSettings):
     # Whether X-Forwarded-For is trusted for client identity (only behind a trusted proxy).
     trust_forwarded_for: bool = False
 
+    # ---- OIDC (docs/security-model.md, identity). Enabled when an issuer is configured.
+    oidc_issuer: str | None = None                        # e.g. https://login.microsoftonline.com/<tenant>/v2.0
+    oidc_audience: str | None = None                      # the client id the ID token is issued for
+    oidc_jwks_uri: str | None = None                      # optional; default: discovery
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer)
+
     # ---- Shared state (sessions, approvals, rate limits): "memory" (single process, development)
     # or "sqlite" (a shared SQLite file with atomic transitions; safe across processes/replicas
     # that share the file). Production refuses "memory".
@@ -395,6 +404,19 @@ class RateLimitSpec(_Strict):
     per_seconds: float = Field(gt=0, le=86400)
 
 
+class IdentityOIDCSpec(_Strict):
+    """Per-policy OIDC settings; issuer/audience are per deployment and come from Settings."""
+
+    groups_claim: str = Field(default="groups", min_length=1, max_length=64)
+    role_map: dict[str, Literal["viewer", "operator", "admin"]] = Field(default_factory=dict)
+    max_token_age_seconds: int = Field(default=3600, ge=60, le=86400)
+    require_for_approvals: bool = True
+
+
+class IdentitySpec(_Strict):
+    oidc: IdentityOIDCSpec = Field(default_factory=IdentityOIDCSpec)
+
+
 class PolicySchema(_Strict):
     """Strict schema for ``config/policy.yaml``. Validated before the ``Policy`` object exists."""
 
@@ -413,6 +435,7 @@ class PolicySchema(_Strict):
     rate_limits: dict[str, RateLimitSpec]
     output_guard: OutputGuardSpec = Field(default_factory=OutputGuardSpec)
     argument_policy: ArgumentPolicySpec = Field(default_factory=ArgumentPolicySpec)
+    identity: IdentitySpec = Field(default_factory=IdentitySpec)
 
     @model_validator(mode="after")
     def _invariants(self) -> "PolicySchema":
@@ -527,6 +550,7 @@ class Policy(BaseModel):
     rate_limits: dict[str, dict[str, float]] = Field(default_factory=dict)
     output_guard: dict[str, Any] = Field(default_factory=lambda: OutputGuardSpec().model_dump())
     argument_policy: dict[str, Any] = Field(default_factory=lambda: ArgumentPolicySpec().model_dump())
+    identity: dict[str, Any] = Field(default_factory=lambda: IdentitySpec().model_dump())
 
     @classmethod
     def from_mapping(cls, raw: Any) -> "Policy":

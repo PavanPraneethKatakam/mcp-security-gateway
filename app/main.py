@@ -107,9 +107,18 @@ def _authenticate(request: Request) -> Principal:
     try:
         return request.app.state.auth.authenticate(request)
     except AuthError as exc:
+        if exc.status_code == 403:
+            # A valid identity without a mapped role (OIDC): an authorization failure, not a bad credential,
+            # so it is not counted towards the per-address auth-failure throttle.
+            metrics.record_security("authz_failure")
+            gw(request).store.audit("authz_failure", principal=None, reason="no_role",
+                                    path=request.url.path, method=request.method, client=addr)
+            raise HTTPException(403, exc.reason) from exc
         metrics.record_security("auth_failure")
-        # Repeated failures from one address are throttled before they are even logged in full.
-        _rate_limit(request, "auth_failures", addr)
+        # Repeated bad credentials from one address are throttled before they are even logged in full
+        # (401 only: an identity-provider outage, 503, is not the client's fault).
+        if exc.status_code == 401:
+            _rate_limit(request, "auth_failures", addr)
         gw(request).store.audit("auth_failure", principal=None, reason=exc.reason,
                                 path=request.url.path, method=request.method, client=addr)
         audit_logger.warning("authentication failed", extra={"event": {
