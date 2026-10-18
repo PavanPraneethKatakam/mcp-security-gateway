@@ -61,8 +61,9 @@ _jobs: dict[str, TrainJob] = {}
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    app.state.auth = Authenticator(settings)          # fails closed on bad/missing production keys
     app.state.gateway = build_gateway()
+    # Fails closed on bad/missing production keys; key-file reloads and expiry warnings go to the audit log.
+    app.state.auth = Authenticator(settings, policy=app.state.gateway.policy, audit=app.state.gateway.store.audit)
     audit_logger.info("api started", extra={"event": {
         "auth_mode": app.state.auth.mode, "keys": len(app.state.auth.keys),
         "policy_version": app.state.gateway.policy.policy_version,
@@ -106,9 +107,18 @@ def _authenticate(request: Request) -> Principal:
     try:
         return request.app.state.auth.authenticate(request)
     except AuthError as exc:
+        if exc.status_code == 403:
+            # A valid identity without a mapped role (OIDC): an authorization failure, not a bad credential,
+            # so it is not counted towards the per-address auth-failure throttle.
+            metrics.record_security("authz_failure")
+            gw(request).store.audit("authz_failure", principal=None, reason="no_role",
+                                    path=request.url.path, method=request.method, client=addr)
+            raise HTTPException(403, exc.reason) from exc
         metrics.record_security("auth_failure")
-        # Repeated failures from one address are throttled before they are even logged in full.
-        _rate_limit(request, "auth_failures", addr)
+        # Repeated bad credentials from one address are throttled before they are even logged in full
+        # (401 only: an identity-provider outage, 503, is not the client's fault).
+        if exc.status_code == 401:
+            _rate_limit(request, "auth_failures", addr)
         gw(request).store.audit("auth_failure", principal=None, reason=exc.reason,
                                 path=request.url.path, method=request.method, client=addr)
         audit_logger.warning("authentication failed", extra={"event": {
@@ -264,7 +274,8 @@ async def health(request: Request, principal: Principal = require(*VIEWER)) -> d
 @app.post("/tool-call", response_model=GatewayResponse)
 async def tool_call(request: Request, call: ToolCallRequest,
                     principal: Principal = require(*SUBMITTER, limit="tool_call")) -> GatewayResponse:
-    return await gw(request).handle(_bind_agent(principal, call), submitted_by=principal.name)
+    return await gw(request).handle(_bind_agent(principal, call), submitted_by=principal.name,
+                                    submitter_ids=principal.identities)
 
 
 @app.post("/evaluate")
@@ -374,12 +385,20 @@ async def list_approvals(request: Request, status: ApprovalStatus | None = None,
 
 async def _resolve(request: Request, approval_id: str, approve: bool, body: ApprovalDecisionBody,
                    principal: Principal) -> dict[str, Any]:
+    ident = gw(request).policy.identity.get("oidc", {})
+    if (request.app.state.auth.oidc is not None and ident.get("require_for_approvals", True)
+            and principal.via != "oidc"):
+        metrics.record_security("authz_failure")
+        gw(request).store.audit("authz_failure", principal=principal.name, role=principal.role,
+                                path=request.url.path, method=request.method, reason="approvals require OIDC")
+        raise HTTPException(403, "approvals require a signed-in person (OIDC)")
     note = body.note
     if body.reviewer and body.reviewer != principal.name:
         note = f"[label: {body.reviewer}] {note or ''}".strip()
     try:
         item = await gw(request).resolve_approval(approval_id, approve, principal.name, note,
-                                                  expected_request_hash=body.request_hash)
+                                                  expected_request_hash=body.request_hash,
+                                                  reviewer_ids=principal.identities)
     except ApprovalError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
     return item.model_dump(mode="json")

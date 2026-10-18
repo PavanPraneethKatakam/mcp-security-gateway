@@ -118,6 +118,8 @@ def _depth_and_longest(value: Any, depth: int = 0) -> tuple[int, int]:
     return max(d for d, _ in items), max(n for _, n in items)
 
 
+RECORD_TAMPERED = "approval record (submitter, required approvals, approver list) does not verify"
+
 class SecurityGateway:
     def __init__(self, policy: Policy, settings: Settings, executor: ToolExecutor,
                  store: EventStore, approvals: ApprovalManager | None = None,
@@ -306,7 +308,8 @@ class SecurityGateway:
             "policy_version": self.policy.policy_version,
         }
 
-    async def handle(self, req: ToolCallRequest, submitted_by: str | None = None) -> GatewayResponse:
+    async def handle(self, req: ToolCallRequest, submitted_by: str | None = None,
+                     submitter_ids: frozenset[str] | None = None) -> GatewayResponse:
         t0 = time.perf_counter()
         with self.tracer.start_as_current_span("gateway.tool_call") as span:
             req = req.model_copy(deep=True)
@@ -335,13 +338,14 @@ class SecurityGateway:
                     scores={}, error="duplicate request_id in flight; not executed")
 
             async with self._session_lock(self._session_key(req)):
-                response = await self._handle_session(req, span, t0, submitted_by)
+                response = await self._handle_session(req, span, t0, submitted_by, submitter_ids)
             self.state.store_response(req.request_id, response.model_copy(update={"tool_result": None})
                                       .model_dump_json())
             return response
 
     async def _handle_session(self, req: ToolCallRequest, span: Any, t0: float,
-                              submitted_by: str | None = None) -> GatewayResponse:
+                              submitted_by: str | None = None,
+                              submitter_ids: frozenset[str] | None = None) -> GatewayResponse:
         key = self._session_key(req)
         session = self.state.get_session(key)
         ctx, scores, explanation = await self._analyze(req, session)
@@ -373,14 +377,18 @@ class SecurityGateway:
                 outcome = await self._guard_output(tool_result, session, ctx.tool_spec, scan)
                 tool_result = outcome.result
         elif decision == Decision.HUMAN_APPROVAL_REQUIRED:
+            required = 2 if (self._sod_active()
+                             and req.tool in self.policy.approvals.get("two_person_tools", [])) else 1
             approval = self.approvals.create(
                 event_id=event.event_id, request=req, redacted_params=redacted,
                 risk_score=explanation.final_score, reasons=reasons, policy=self.policy,
-                scores=event.scores)
+                scores=event.scores, submitter=submitted_by, submitter_ids=sorted(submitter_ids or []),
+                required_approvals=required)
             event.approval_id = approval.approval_id
             metrics.record_security("approval_requested")
             reasons.append(f"Held for human approval (id {approval.approval_id}, "
-                           f"expires in {int(self.approvals.ttl)}s)")
+                           f"expires in {int(self.approvals.ttl)}s"
+                           + (f", {required} approvals required)" if required > 1 else ")"))
         else:
             reasons.append("Blocked: tool was not executed")
 
@@ -450,6 +458,21 @@ class SecurityGateway:
                 return None, str(exc)
 
     # ------------------------------------------------------------ approvals
+    def _sod_active(self) -> bool:
+        """Separation of duties applies with OIDC sign-in ("oidc"), always, or never ("off")."""
+        mode = self.policy.approvals.get("separation_of_duties", "oidc")
+        return mode == "always" or (mode == "oidc" and self.settings.oidc_enabled)
+
+    def _fail_record(self, rec: ApprovalRecord, reviewer: str | None, note: str | None, now: float,
+                     reason: str) -> None:
+        """A record whose separation-of-duties fields fail their MAC was edited in the store: deny, fail closed."""
+        self.approvals.transition(rec.approval_id, ApprovalStatus.DENIED, now=now, decided_by=reviewer, note=note,
+                                  resolution=f"revalidation_failed: {reason}")
+        metrics.record_security("approval_revalidation_failed")
+        self.store.audit("approval_revalidation_failed", principal=reviewer, event_id=rec.event_id,
+                         approval_id=rec.approval_id, reason=reason)
+        raise ApprovalError(reason, 409, "revalidation_failed")
+
     def _replay(self, rec: ApprovalRecord, principal: str | None, action: str) -> ApprovalError:
         metrics.record_security("approval_replay_attempt")
         self.store.audit("approval_replay_attempt", principal=principal, event_id=rec.event_id,
@@ -470,7 +493,7 @@ class SecurityGateway:
                                 "policy_version_now": self.policy.policy_version}
         if raw is None:
             return "original request unavailable or undecryptable (fail closed)", info
-        if not self.approvals.verify_hash(raw, rec.request_hash):
+        if not self.approvals.verify_hash(raw, rec.request_hash, rec.key_id):
             return "request integrity check failed: held request does not match its approval record", info
         if expected_hash is not None and expected_hash != rec.request_hash:
             return "approval does not belong to the request the reviewer inspected (request_hash mismatch)", info
@@ -499,13 +522,14 @@ class SecurityGateway:
         return None, info
 
     async def resolve_approval(self, approval_id: str, approve: bool, reviewer: str | None = None,
-                               note: str | None = None, expected_request_hash: str | None = None
-                               ) -> ApprovalRecord:
+                               note: str | None = None, expected_request_hash: str | None = None,
+                               reviewer_ids: frozenset[str] | None = None) -> ApprovalRecord:
         """Approve (revalidate, then execute) or deny a held call.
 
         ``reviewer`` must be the *authenticated* principal (the API never passes a client-supplied
         name). Raises ApprovalError: 404 missing, 409 already resolved / replay / revalidation failed,
-        410 expired.
+        410 expired; 403 self-approval and 409 duplicate approver (separation of duties).
+        ``reviewer_ids`` are the reviewer's identities (``Principal.identities``).
         """
         now = time.time()
         rec = self.state.get_approval(approval_id)
@@ -517,6 +541,16 @@ class SecurityGateway:
         if rec.status != ApprovalStatus.PENDING:
             raise self._replay(rec, reviewer, "approve" if approve else "deny")
 
+        if not self.approvals.verify_approvals(rec):
+            self._fail_record(rec, reviewer, note, now, RECORD_TAMPERED)
+        ids = sorted(reviewer_ids or ({f"name:{reviewer}"} if reviewer else set()))
+        if (self._sod_active() and self.policy.approvals.get("forbid_self_approval", True)
+                and set(ids) & set(rec.submitter_ids)):
+            metrics.record_security("self_approval_attempt")
+            self.store.audit("self_approval_attempt", principal=reviewer, event_id=rec.event_id,
+                             approval_id=approval_id, action="approve" if approve else "deny")
+            raise ApprovalError("the submitter of a call may not approve or deny it", 403, "self_approval")
+
         if not approve:
             if not self.approvals.transition(approval_id, ApprovalStatus.DENIED, now=now, decided_by=reviewer,
                                              note=note, resolution="denied"):
@@ -527,6 +561,32 @@ class SecurityGateway:
             self.store.annotate(rec.event_id, "approval_denied",
                                 {"reason": "Human reviewer denied the call" + (f" ({reviewer})" if reviewer else "")})
             return self.state.get_approval(approval_id) or rec
+
+        entry = {"principal": reviewer, "ids": ids, "at": now}
+        if rec.required_approvals > 1:
+            outcome = self.approvals.add_partial(approval_id, entry, now)
+            if outcome == "added":
+                rec = self.state.get_approval(approval_id) or rec
+                self.store.audit("approval_partial", principal=reviewer, event_id=rec.event_id,
+                                 approval_id=approval_id, approvals=len(rec.approvals),
+                                 required=rec.required_approvals)
+                self.store.annotate(rec.event_id, "approval_partial",
+                                    {"reason": f"Approved by {reviewer}; "
+                                               f"{rec.required_approvals - len(rec.approvals)} more approval(s) needed"})
+                return rec
+            if outcome == "duplicate":
+                raise ApprovalError("this principal has already approved the call", 409, "duplicate_approver")
+            if outcome == "expired":
+                self.approvals.expire_due(now)
+                raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "approve")
+            if outcome == "not_pending":
+                raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "approve")
+            rec = self.state.get_approval(approval_id) or rec          # "full" or "tampered": final path
+            if outcome == "tampered" or not self.approvals.verify_approvals(rec):
+                self._fail_record(rec, reviewer, note, now, RECORD_TAMPERED)
+            if any(set(a["ids"]) & set(ids) for a in rec.approvals):
+                raise ApprovalError("this principal has already approved the call", 409, "duplicate_approver")
+        prior = list(rec.approvals)
 
         raw = self.approvals.load_request(approval_id)
         failure, info = await self._revalidate(rec, raw, expected_request_hash)
@@ -546,9 +606,14 @@ class SecurityGateway:
                                 "revalidation_failed")
 
         # Exactly one caller can win this compare-and-set, across threads and replicas.
-        if not self.approvals.transition(approval_id, ApprovalStatus.APPROVED, now=time.time(),
-                                         decided_by=reviewer, note=note, resolution="approved",
-                                         extra={"revalidation": info}):
+        # The guard re-checks the approver list inside the same atomic step, so a list edited or extended
+        # since it was read here cannot be approved on.
+        if not self.approvals.transition(
+                approval_id, ApprovalStatus.APPROVED, now=time.time(), decided_by=reviewer, note=note,
+                resolution="approved", extra={"revalidation": info},
+                guard=lambda r: r.approvals == prior and self.approvals.verify_approvals(r),
+                mutate=lambda r: (setattr(r, "approvals", [*r.approvals, entry]),
+                                  setattr(r, "approvals_mac", self.approvals.approvals_mac(r, r.approvals)))):
             raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "approve")
         metrics.record_security("approval_approved")
 

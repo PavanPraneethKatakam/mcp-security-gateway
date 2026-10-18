@@ -125,6 +125,7 @@ class ApprovalRecord(BaseModel):
     event_id: str
     request_id: str
     request_hash: str                       # HMAC-SHA256 over the canonical original request
+    key_id: str | None = None               # approval keyring kid that signed request_hash (None = "default")
     agent_id: str | None
     session_id: str | None = None
     tool: str
@@ -135,6 +136,12 @@ class ApprovalRecord(BaseModel):
     analyzer_scores: dict[str, float] = Field(default_factory=dict)
     policy_version: str
     policy_hash: str
+    # Separation of duties (fixed at creation, except the HMAC-protected approver list).
+    submitter: str | None = None                        # display name of the person/key that submitted
+    submitter_ids: list[str] = Field(default_factory=list)
+    required_approvals: int = 1
+    approvals: list[dict[str, Any]] = Field(default_factory=list)   # {"principal", "ids", "at"}
+    approvals_mac: str | None = None
     created_at: float = Field(default_factory=time.time)
     expires_at: float
     status: ApprovalStatus = ApprovalStatus.PENDING

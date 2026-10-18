@@ -356,3 +356,39 @@ async def test_redis_session_state_is_shared_between_replicas(redis_url, tmp_pat
 def test_pii_guard_flag_persists_in_redis(store):
     store.update_session("pii-k", lambda s: setattr(s, "pii_guard", True))
     assert store.get_session("pii-k").pii_guard is True
+
+
+async def test_two_person_final_approvals_across_replicas_execute_once(redis_url, tmp_path, sandbox):
+    """Two-person tool on Redis: after one approval, two different people give the final approval at the
+    same time on two replicas - exactly one wins, the tool runs once, the record names two approvers."""
+    from tests.integration.test_separation_of_duties import ALICE, BOB, CAROL, sod_policy
+
+    prefix = _new_prefix()
+    settings = get_settings().model_copy(update={"approval_secret": SECRET, "state_backend": "redis",
+                                                 "redis_url": redis_url})
+    replicas = []
+    for i in range(2):
+        gw = build_gateway(settings=settings, events_db=tmp_path / f"sod{i}.db", detection_mode="rules",
+                           policy=sod_policy(), state=RedisStateStore(redis_url, SECRET, prefix=prefix))
+        gw.executor = CountingExecutor(gw.executor)
+        replicas.append(gw)
+    a, b = replicas
+    resp = await a.handle(held_request(), submitted_by="alice", submitter_ids=ALICE)
+    assert resp.decision == Decision.HUMAN_APPROVAL_REQUIRED, resp.reasons
+    first = await a.resolve_approval(resp.approval_id, True, "bob", reviewer_ids=BOB)
+    assert first.status is ApprovalStatus.PENDING
+
+    def final(gw: Any, name: str, ids: frozenset[str]) -> Any:
+        try:
+            return asyncio.run(gw.resolve_approval(resp.approval_id, True, name, reviewer_ids=ids))
+        except ApprovalError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda args: final(*args),
+                                [(a, "carol", CAROL), (b, "dave", frozenset({"sub:dave"}))]))
+    ok = [r for r in results if not isinstance(r, ApprovalError)]
+    assert len(ok) == 1, results
+    assert len(a.executor.calls) + len(b.executor.calls) == 1
+    rec = a.state.get_approval(resp.approval_id)
+    assert rec.status is ApprovalStatus.APPROVED and len(rec.approvals) == 2

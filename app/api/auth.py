@@ -30,18 +30,24 @@ import ipaddress
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from fastapi import Request
 
+from app.api.oidc import OIDCError, OIDCVerifier, looks_like_jwt
 from app.config import AGENT_ID_PATTERN, Settings
+from app.telemetry.metrics import metrics
 
 ROLE_LEVEL = {"viewer": 1, "operator": 2, "admin": 3}
 ROLES = (*ROLE_LEVEL, "agent")
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~+/=-]{16,512}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_OWNER_RE = re.compile(r"^[^\s:,]{1,254}$")
+RELOAD_CHECK_SECONDS = 5.0
+EXPIRY_WARNING_SECONDS = 14 * 86400
 
 
 class AuthError(Exception):
@@ -58,7 +64,27 @@ class Principal:
     name: str
     role: str
     agent_id: str | None = None
-    via: str = "api_key"          # api_key | dev_local
+    via: str = "api_key"          # api_key | oidc | dev_local
+    subject: str | None = None    # OIDC sub
+    email: str | None = None
+    owner: str | None = None      # person responsible for an API key (sub or e-mail)
+
+    @property
+    def identities(self) -> frozenset[str]:
+        """Identities used for separation of duties (never shown to clients)."""
+        if self.via == "dev_local":
+            return frozenset({f"dev:{self.name}"})
+        ids: set[str] = set()
+        if self.via == "oidc":
+            if self.subject:
+                ids.add(f"sub:{self.subject}")
+            if self.email:
+                ids.add(f"email:{self.email.lower()}")
+        else:
+            ids.add(f"key:{self.name}")
+        if self.owner:
+            ids.add(f"email:{self.owner.lower()}" if "@" in self.owner else f"sub:{self.owner}")
+        return frozenset(ids)
 
     def allows(self, *roles: str) -> bool:
         """True if this principal may act with any of ``roles`` (hierarchy applies to viewer/operator/admin)."""
@@ -78,13 +104,16 @@ class KeyEntry:
     key_sha256: str
     agent_id: str | None = None
     expires_at: float | None = None
+    not_before: float | None = None
+    owner: str | None = None
 
 
 def hash_key(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _entry(name: str, role: str, digest: str, agent_id: str | None, expires: Any) -> KeyEntry:
+def _entry(name: str, role: str, digest: str, agent_id: str | None, expires: Any,
+           not_before: Any = None, owner: str | None = None) -> KeyEntry:
     if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", name or ""):
         raise ValueError(f"invalid API key name {name!r}")
     if role not in ROLES:
@@ -94,8 +123,11 @@ def _entry(name: str, role: str, digest: str, agent_id: str | None, expires: Any
         raise ValueError(f"API key {name!r}: key_sha256 must be 64 hex characters (never configure plaintext keys)")
     if agent_id is not None and not re.match(AGENT_ID_PATTERN, agent_id):
         raise ValueError(f"API key {name!r}: invalid agent_id")
+    if owner is not None and (not isinstance(owner, str) or not _OWNER_RE.match(owner)):
+        raise ValueError(f"API key {name!r}: invalid owner")
     exp = float(expires) if expires not in (None, "", 0) else None
-    return KeyEntry(name, role, digest, agent_id or None, exp)
+    nbf = float(not_before) if not_before not in (None, "", 0) else None
+    return KeyEntry(name, role, digest, agent_id or None, exp, nbf, owner or None)
 
 
 def parse_keys(spec: str, keys_file: Path | None) -> list[KeyEntry]:
@@ -114,7 +146,7 @@ def parse_keys(spec: str, keys_file: Path | None) -> list[KeyEntry]:
             raise ValueError("API keys file must contain a JSON list")
         for d in data:
             entries.append(_entry(d.get("name", ""), d.get("role", ""), d.get("key_sha256", ""),
-                                  d.get("agent_id"), d.get("expires_at")))
+                                  d.get("agent_id"), d.get("expires_at"), d.get("not_before"), d.get("owner")))
     names = [e.name for e in entries]
     if len(set(names)) != len(names):
         raise ValueError("API key names must be unique")
@@ -143,15 +175,70 @@ def client_address(request: Request, trust_forwarded_for: bool) -> str:
 
 
 class Authenticator:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, policy: Any = None, audit: Callable[..., None] | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
         self.settings = settings
+        self.policy = policy
+        self.audit = audit or (lambda *a, **k: None)
+        self.clock = clock
+        self._file = Path(settings.api_keys_file) if settings.api_keys_file else None
+        self._file_sig = self._signature()
+        self._last_check = clock()
         self.keys = parse_keys(settings.api_keys, settings.api_keys_file)
         self.production = settings.is_production
         self.dev_role = None if (self.production or settings.dev_local_role == "none") else settings.dev_local_role
         self.dev_networks = [] if self.production else [
             ipaddress.ip_network(c.strip(), strict=False) for c in settings.dev_trusted_cidrs.split(",") if c.strip()]
-        if self.production and not self.keys:
+        ident = (policy.identity if policy is not None else {}).get("oidc", {})
+        self.role_map: dict[str, str] = dict(ident.get("role_map", {}))
+        self.oidc: OIDCVerifier | None = None
+        if settings.oidc_enabled:
+            if not settings.oidc_audience:
+                raise RuntimeError("GATEWAY_OIDC_AUDIENCE is required when GATEWAY_OIDC_ISSUER is set")
+            if not self.role_map:
+                raise RuntimeError("identity.oidc.role_map must map at least one group when OIDC is enabled")
+            self.oidc = OIDCVerifier(settings.oidc_issuer, settings.oidc_audience, jwks_uri=settings.oidc_jwks_uri,
+                                     groups_claim=ident.get("groups_claim", "groups"),
+                                     max_token_age=int(ident.get("max_token_age_seconds", 3600)))
+        if self.production and not self.keys and self.oidc is None:
             raise RuntimeError("production mode requires at least one API key (GATEWAY_API_KEYS or GATEWAY_API_KEYS_FILE)")
+        self._warn_expiring()
+
+    def _signature(self) -> tuple[float, int] | None:
+        try:
+            st = self._file.stat() if self._file else None
+        except OSError:
+            return None
+        return (st.st_mtime, st.st_size) if st else None
+
+    def _warn_expiring(self) -> None:
+        now = self.clock()
+        for e in self.keys:
+            if e.expires_at is not None and now < e.expires_at <= now + EXPIRY_WARNING_SECONDS:
+                metrics.record_security("credential_expiring")
+                self.audit("credential_expiring", principal="gateway", key=e.name, expires_at=e.expires_at)
+
+    def reload_if_changed(self) -> bool:
+        """Re-read the key file when it changed (checked at most every RELOAD_CHECK_SECONDS).
+        A file that fails to parse keeps the previous keys (fail safe, not open)."""
+        now = self.clock()
+        if self._file is None or now - self._last_check < RELOAD_CHECK_SECONDS:
+            return False
+        self._last_check = now
+        sig = self._signature()
+        if sig == self._file_sig:
+            return False
+        self._file_sig = sig
+        try:
+            keys = parse_keys(self.settings.api_keys, self._file)
+        except Exception as exc:                  # any bad file (I/O, JSON, wrong types): keep the previous keys
+            metrics.record_security("config_reload_failed")
+            self.audit("config_reload_failed", principal="gateway", source="api_keys_file", error=type(exc).__name__)
+            return False
+        self.keys = keys
+        self.audit("api_keys_reloaded", principal="gateway", keys=len(keys))
+        self._warn_expiring()
+        return True
 
     @property
     def mode(self) -> str:
@@ -166,6 +253,7 @@ class Authenticator:
         return any(addr in net for net in self.dev_networks)
 
     def authenticate(self, request: Request) -> Principal:
+        self.reload_if_changed()
         header = request.headers.get("authorization")
         if header is None:
             # The dev principal is only for direct loopback clients; a proxied request (X-Forwarded-For
@@ -179,6 +267,8 @@ class Authenticator:
         token = token.strip()
         if scheme.lower() != "bearer" or not token or " " in token:
             raise AuthError(401, "malformed authorization header")
+        if looks_like_jwt(token):                # a JWT is never retried as an API key
+            return self._oidc_principal(token)
         if not _TOKEN_RE.match(token):
             raise AuthError(401, "malformed bearer token")
         digest = hash_key(token)
@@ -188,6 +278,22 @@ class Authenticator:
                 match = entry
         if match is None:
             raise AuthError(401, "invalid credentials")
-        if match.expires_at is not None and time.time() >= match.expires_at:
+        now = self.clock()
+        if match.not_before is not None and now < match.not_before:
+            raise AuthError(401, "credentials not yet valid")
+        if match.expires_at is not None and now >= match.expires_at:
             raise AuthError(401, "expired credentials")
-        return Principal(match.name, match.role, match.agent_id, "api_key")
+        return Principal(match.name, match.role, match.agent_id, "api_key", owner=match.owner)
+
+    def _oidc_principal(self, token: str) -> Principal:
+        if self.oidc is None:
+            raise AuthError(401, "invalid credentials")
+        try:
+            ident = self.oidc.verify(token)
+        except OIDCError as exc:
+            raise AuthError(exc.status, exc.reason) from exc
+        roles = [self.role_map[g] for g in ident.groups if g in self.role_map]
+        if not roles:
+            raise AuthError(403, "no role for this identity")
+        role = max(roles, key=ROLE_LEVEL.__getitem__)
+        return Principal(ident.email or ident.subject, role, via="oidc", subject=ident.subject, email=ident.email)

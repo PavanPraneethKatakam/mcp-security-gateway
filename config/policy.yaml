@@ -4,7 +4,7 @@
 # values, inconsistent manifests, unsafe override floors or duplicate keys stop the gateway (fail closed).
 # `version` plus a SHA-256 of the validated content form the policy_version recorded on every event.
 
-version: "2026.10-2"
+version: "2026.10-3"
 
 # ---------------------------------------------------------------------------
 # Tool risk registry (dimension 1). base_risk is the static baseline in [0,1].
@@ -195,6 +195,11 @@ approvals:
   # If the policy changes between hold and approval: "reject" (default, safest) or "revalidate"
   # (re-run the full analysis under the new policy; execute only if the result is not BLOCK).
   on_policy_change: reject
+  # Separation of duties: "oidc" = when console sign-in is OIDC, "always", or "off".
+  # No one approves or denies a call they submitted; two_person_tools need two distinct approvers.
+  separation_of_duties: oidc
+  forbid_self_approval: true
+  two_person_tools: [shell_command, database_update, export_data]
 
 limits:
   max_payload_bytes: 65536
@@ -239,3 +244,17 @@ output_guard:
 argument_policy:
   require_rules_at: 0.5
   schema_file: config/schema.sql
+
+# ---------------------------------------------------------------------------
+# Who may sign in to the console and with which role (OIDC; enabled by GATEWAY_OIDC_ISSUER).
+# The highest mapped role wins; a token with no mapped group is refused (403). OIDC never grants `agent`.
+# ---------------------------------------------------------------------------
+identity:
+  oidc:
+    groups_claim: groups
+    role_map:
+      gateway-admins: admin
+      gateway-operators: operator
+      gateway-viewers: viewer
+    max_token_age_seconds: 3600
+    require_for_approvals: true
