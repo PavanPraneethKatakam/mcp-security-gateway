@@ -149,3 +149,8 @@ def test_api_two_person_tool_records_a_partial_approval(oidc_client, idp, sod_ga
     r = oidc_client.post(f"/approvals/{aid}/approve", headers=bearer(idp.mint(sub="bob", email="bob@example.com")),
                          json={})
     assert r.status_code == 200 and r.json()["status"] == "PENDING" and len(r.json()["approvals"]) == 1
+
+
+def test_unverified_email_principal_is_named_by_subject(oidc_client, idp):
+    r = oidc_client.get("/health", headers=bearer(idp.mint(sub="s-42", email="bob@example.com", email_verified=False)))
+    assert r.status_code == 200 and r.json()["principal"]["name"] == "s-42"

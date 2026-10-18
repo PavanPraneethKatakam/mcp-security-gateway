@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import time
 from pathlib import Path
 
 from app.config import Policy, Settings, get_policy, get_settings
@@ -42,6 +43,7 @@ def approval_secret(settings: Settings) -> str:
 
 def check_keyring(state: StateStore, keyring: Keyring, allow_orphaned: bool) -> int:
     """Count PENDING approvals whose key is missing from ``keyring``; refuse to start unless allowed."""
+    state.expire_due(time.time())                 # expiry is lazy: sweep records whose TTL has already passed
     orphans = [r for r in state.list_approvals()
                if r.status == ApprovalStatus.PENDING and (r.key_id or DEFAULT_KID) not in keyring.kids]
     if orphans and not allow_orphaned:

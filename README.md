@@ -406,7 +406,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **761 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **774 passed, 3 expected failures (`xfail`, documented known limitations)**.
 Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
 Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 

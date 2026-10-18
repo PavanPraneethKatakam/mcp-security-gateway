@@ -8,7 +8,7 @@ plan: `docs/superpowers/plans/2026-10-17-identity-secrets.md`.
 | | Result |
 |---|---|
 | Before D (master after C) | 703 passed, 3 xfailed |
-| After D | **761 passed, 3 xfailed** (+58: keyring, API-key lifecycle, OIDC verifier with a mock IdP, OIDC authentication, separation of duties incl. two Redis-backed replicas, rotation CLI) |
+| After D | **774 passed, 3 xfailed** (+71: keyring, API-key lifecycle, OIDC verifier with a mock IdP, OIDC authentication, separation of duties incl. two Redis-backed replicas, rotation CLI, final-review fixes) |
 
 ## Regression: evaluation decisions unchanged
 
@@ -44,6 +44,17 @@ D does not touch scoring; the policy version bump (`2026.10-3`) changes the poli
 - `make_secrets.py --upgrade` and `--keycloak` were exercised on copies of the env file (keyring migration keeps the
   old secret as kid `default`; the realm file has no placeholders left).
 
+## Final review
+
+A fresh reviewer read the whole branch ("Ready to merge: with fixes"). Fixed, each with a test that failed first:
+API-key changes now rewrite the key file in place (a replaced file never reached the Docker single-file secret mount,
+so a retired key kept working until restart); the record MAC now also covers the submitter identities and the required
+approval count; the startup keyring check ignores expired records; `rotate_secret.py --check` refuses a non-shared
+state backend; an unverified `email` claim is no longer used; a wrongly typed key file is a `config_reload_failed`.
+The OIDC Caddyfile was restructured into one ordered `route` (Caddy's directive sort would have deleted the ID token
+and skipped the admin block) — reasoned from Caddy's documented order, not executed. Ten minor findings are deferred
+(listed in the final hand-off).
+
 ## Rulings made during implementation
 
 - Task 4: Ruling: _authenticate maps OIDC 403 (no mapped role) to authz_failure/no_role audit without auth-failure throttling, and throttles only 401 (an IdP-outage 503 is not counted) — spec §4.2 names authz_failure/no_role; plan said limit throttle to 401 — cost if wrong: a 503 storm is not rate-limited per address (still subject to route limits)
@@ -61,3 +72,4 @@ D does not touch scoring; the policy version bump (`2026.10-3`) changes the poli
 - Task 7: Ruling: --cookie-samesite=lax (plan: strict) — the IdP callback is a cross-site navigation that must carry oauth2-proxy's CSRF cookie — cost if wrong: weaker CSRF stance on session cookie (oauth2-proxy CSRF token still checked)
 - Task 7: Ruling: added --cookie-refresh=10m, --upstream=static://202, and a Caddy handle_response 401 -> redirect to /oauth2/start (plan expected a redirect but its Caddyfile would return 401); scope configurable via OIDC_SCOPE (default without "groups", which Entra rejects); Keycloak groups come from a client mapper — cost if wrong: config-only, unverified until run
 - Task 7: Ruling: Keycloak test IdP pinned to --hostname=http://keycloak:8081 so iss is identical for containers and host (browser needs /etc/hosts entry) — cost if wrong: test profile only
+- Final: Ruling: Caddyfile.oidc fix is reasoned from Caddy's documented directive order, not executed — cost if wrong: console sign-in broken until first real run (fails closed)

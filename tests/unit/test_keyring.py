@@ -72,3 +72,14 @@ def test_startup_refuses_pending_records_with_a_missing_kid(tmp_path):
     with pytest.raises(RuntimeError, match="1 pending approval"):
         check_keyring(store, ring1, allow_orphaned=False)
     assert check_keyring(store, ring1, allow_orphaned=True) == 1
+
+
+def test_startup_ignores_expired_records_with_a_retired_kid(tmp_path):
+    """Expiry is lazy: a long-expired PENDING record must not block startup after its key is retired."""
+    db = tmp_path / "state.db"
+    ring0 = Keyring.parse(f"k0:{OLD}")
+    store0 = SQLiteStateStore(db, ring0)
+    _, rec = _create(ApprovalManager(store0, 900, ring0))
+    store0.update_pending(rec.approval_id, lambda r: setattr(r, "expires_at", 1.0) or True)
+    ring1 = Keyring.parse(f"k1:{NEW}")
+    assert check_keyring(SQLiteStateStore(db, ring1), ring1, allow_orphaned=False) == 0

@@ -231,7 +231,7 @@ class Authenticator:
         self._file_sig = sig
         try:
             keys = parse_keys(self.settings.api_keys, self._file)
-        except (OSError, ValueError) as exc:
+        except Exception as exc:                  # any bad file (I/O, JSON, wrong types): keep the previous keys
             metrics.record_security("config_reload_failed")
             self.audit("config_reload_failed", principal="gateway", source="api_keys_file", error=type(exc).__name__)
             return False

@@ -47,7 +47,7 @@ class MockIdP:
     def mint(self, kid: str | None = None, alg: str = "RS256", key: Any = None,
              headers: dict[str, Any] | None = None, **overrides: Any) -> str:
         now = int(time.time())
-        claims = {"iss": self.issuer, "aud": self.audience, "sub": "user-1", "email": "alice@example.com",
+        claims = {"iss": self.issuer, "aud": self.audience, "sub": "user-1", "email": "alice@example.com", "email_verified": True,
                   "groups": ["gateway-operators"], "iat": now, "nbf": now, "exp": now + 300}
         claims.update(overrides)
         claims = {k: v for k, v in claims.items() if v is not None}

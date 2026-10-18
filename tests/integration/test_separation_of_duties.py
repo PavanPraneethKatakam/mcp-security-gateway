@@ -130,3 +130,15 @@ async def test_rules_inactive_in_oidc_mode_without_oidc(tmp_path, sandbox):
     aid = await held(gw, submitter_ids=ids)
     rec = await gw.resolve_approval(aid, True, "console-operator", reviewer_ids=ids)
     assert rec.status == ApprovalStatus.APPROVED
+
+
+@pytest.mark.parametrize("field,value", [("required_approvals", 1), ("submitter_ids", [])])
+async def test_tampered_record_fields_fail_closed(gw, field, value):
+    """The required count and the submitter identities are covered by the record MAC like the approver list."""
+    aid = await held(gw)
+    gw.state.update_pending(aid, lambda r: setattr(r, field, value) or True)
+    reviewer, ids = ("alice@example.com", ALICE) if field == "submitter_ids" else ("bob", BOB)
+    with pytest.raises(ApprovalError):
+        await gw.resolve_approval(aid, True, reviewer, reviewer_ids=ids)
+    rec = gw.state.get_approval(aid)
+    assert rec.status == ApprovalStatus.DENIED and not rec.executed and gw.executor.calls == []

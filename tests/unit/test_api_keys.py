@@ -92,3 +92,17 @@ def test_principal_identities_by_kind():
     assert Principal("local-dev", "admin", via="dev_local").identities == frozenset({"dev:local-dev"})
     p = Principal("alice@example.com", "operator", via="oidc", subject="s-1", email="Alice@Example.com")
     assert p.identities == frozenset({"sub:s-1", "email:alice@example.com"})
+
+
+@pytest.mark.parametrize("content", ['["oops"]', '[{"name": 123, "role": "viewer", "key_sha256": "%s"}]' % ("a" * 64),
+                                     '[{"name": "x", "role": "viewer", "key_sha256": "%s", "expires_at": [1]}]' % ("a" * 64)])
+def test_wrongly_typed_key_file_keeps_the_previous_keys(tmp_path, content):
+    clock, events = Clock(), []
+    f = tmp_path / "keys.json"
+    write(f, [{"name": "a", "role": "operator", "key_sha256": hash_key(TOKEN)}])
+    auth = auth_for(f, clock, events)
+    f.write_text(content)
+    os.utime(f, (time.time(), time.time() + 5))
+    clock.t += 6
+    assert auth.authenticate(Req(TOKEN)).name == "a"
+    assert any(kind == "config_reload_failed" for kind, _ in events)

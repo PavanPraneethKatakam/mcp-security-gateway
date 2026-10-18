@@ -44,3 +44,37 @@ def test_apikey_add_and_retire(tmp_path, capsys):
     assert entries[0].name == "bot2" and entries[0].key_sha256 == hash_key(token) and entries[0].owner
     main(["apikey", "retire", "--file", str(f), "--name", "bot2"])
     assert json.loads(f.read_text()) == []
+
+
+def test_apikey_changes_rewrite_the_file_in_place(tmp_path, capsys):
+    """Docker file secrets are bind mounts pinned to the inode: a replaced file is never seen by the container."""
+    f = tmp_path / "keys.json"
+    f.write_text("[]")
+    inode = f.stat().st_ino
+    main(["apikey", "add", "--file", str(f), "--name", "bot3", "--role", "viewer"])
+    assert f.stat().st_ino == inode and parse_keys("", f)[0].name == "bot3"
+    main(["apikey", "retire", "--file", str(f), "--name", "bot3"])
+    assert f.stat().st_ino == inode and json.loads(f.read_text()) == []
+
+
+def test_invalid_change_leaves_the_live_file_untouched(tmp_path):
+    f = tmp_path / "keys.json"
+    f.write_text("[]")
+    with pytest.raises(ValueError):
+        main(["apikey", "add", "--file", str(f), "--name", "bad name", "--role", "viewer"])
+    assert f.read_text() == "[]"
+
+
+def test_retire_check_refuses_a_non_shared_state_backend(tmp_path, monkeypatch):
+    """On the host, without the gateway's backend settings, --check would count an empty in-memory store."""
+    from app.config import get_settings
+
+    monkeypatch.setenv("GATEWAY_APPROVAL_SECRETS", f"k1:{'n' * 40},k0:{OLD}")
+    monkeypatch.setenv("GATEWAY_STATE_BACKEND", "memory")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SystemExit, match="shared state backend"):
+            main(["approval", "retire", "--kid", "k0", "--check", "--out", str(tmp_path / "ring.env")])
+    finally:
+        get_settings.cache_clear()
+    assert not (tmp_path / "ring.env").exists()

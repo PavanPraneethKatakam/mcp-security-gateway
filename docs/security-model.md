@@ -48,6 +48,9 @@ to the development principal. A request with `X-Forwarded-For` is never treated 
   unknown `kid` refreshes the set at most once per 60 s. Claims: `iss` exact, `aud` contains the client id,
   `exp`/`nbf`/`iat` with 60 s leeway, `sub` required, token age ≤ `identity.oidc.max_token_age_seconds`. JWKS
   outage: 503 with an empty cache (fail closed), cached keys keep working otherwise (PyJWT; no custom crypto).
+  The `email` claim is used only when `email_verified` is `true` (many IdPs let users edit their e-mail); otherwise
+  the person is identified and named by `sub`. Key `owner` values should therefore be `sub`s where the IdP does
+  not assert verified e-mails (Entra ID sends no `email_verified`).
 
 ## 3. Authorization — IMPLEMENTED
 
@@ -89,8 +92,10 @@ Roles: `viewer < operator < admin` (hierarchical) and `agent` (separate).
 - **Atomicity.** Partial approvals use `StateStore.update_pending` and the final approval a guarded compare-and-set
   in the memory, SQLite and Redis backends: concurrent approvals from several replicas give exactly one APPROVED
   transition and never two entries for one principal (tested across two Redis-backed replicas).
-- **Integrity.** The approver list is protected by `approvals_mac` = HMAC(approval key, approval id, request hash,
-  approvers); a list edited in the state store fails closed (DENIED, `revalidation_failed: approver list`).
+- **Integrity.** The separation-of-duties fields are protected by `approvals_mac` = HMAC(approval key, approval id,
+  request hash, submitter identities, required approvals, approvers), set at creation and on every approval; a
+  record whose fields were edited in the state store fails closed on approve or deny (DENIED,
+  `revalidation_failed`).
 - With separation of duties inactive (the Basic-Auth stack, development) the flow is unchanged: one approval by any
   operator, and every record still lists its approver.
 

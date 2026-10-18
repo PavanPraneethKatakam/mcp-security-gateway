@@ -56,12 +56,12 @@
 {$CONSOLE_SITE:localhost:8443, 127.0.0.1:8443} {
 	import common
 	header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	# One route: Caddy runs these in the order written. (Outside a route it sorts directives by its own order,
+	# which would run forward_auth before request_header — deleting the ID token — and handle before respond.)
 	@admin path /admin/* /train/*
-	respond @admin "administrative routes are not available on the console listener" 403
-	handle /oauth2/* {
-		reverse_proxy oauth2-proxy:4180
-	}
-	handle {
+	route {
+		respond @admin "administrative routes are not available on the console listener" 403
+		reverse_proxy /oauth2/* oauth2-proxy:4180
 		# A client can never supply its own identity: only oauth2-proxy's verified session yields a token.
 		request_header -Authorization
 		forward_auth oauth2-proxy:4180 {

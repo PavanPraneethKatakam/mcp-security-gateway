@@ -234,7 +234,8 @@ file), register the redirect URL `https://<console host>/oauth2/callback`, and m
 - **Microsoft Entra ID:** issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`; client id = the app
   registration's Application ID; add a client secret; Token configuration → add the `groups` claim to the ID token
   (group object ids appear in the claim, so map those ids in `role_map`), or use app roles with
-  `identity.oidc.groups_claim: roles`.
+  `identity.oidc.groups_claim: roles`. Entra ID tokens carry no `email_verified`, so people are named by their
+  `sub` (a pairwise id) and API-key `owner` values must be `sub`s.
 - **Google:** issuer `https://accounts.google.com`; an OAuth client of type "Web application". Google ID tokens carry
   no groups claim: use a provider that does (or a broker such as Keycloak in front of Google) to map roles.
 

@@ -118,6 +118,8 @@ def _depth_and_longest(value: Any, depth: int = 0) -> tuple[int, int]:
     return max(d for d, _ in items), max(n for _, n in items)
 
 
+RECORD_TAMPERED = "approval record (submitter, required approvals, approver list) does not verify"
+
 class SecurityGateway:
     def __init__(self, policy: Policy, settings: Settings, executor: ToolExecutor,
                  store: EventStore, approvals: ApprovalManager | None = None,
@@ -461,6 +463,16 @@ class SecurityGateway:
         mode = self.policy.approvals.get("separation_of_duties", "oidc")
         return mode == "always" or (mode == "oidc" and self.settings.oidc_enabled)
 
+    def _fail_record(self, rec: ApprovalRecord, reviewer: str | None, note: str | None, now: float,
+                     reason: str) -> None:
+        """A record whose separation-of-duties fields fail their MAC was edited in the store: deny, fail closed."""
+        self.approvals.transition(rec.approval_id, ApprovalStatus.DENIED, now=now, decided_by=reviewer, note=note,
+                                  resolution=f"revalidation_failed: {reason}")
+        metrics.record_security("approval_revalidation_failed")
+        self.store.audit("approval_revalidation_failed", principal=reviewer, event_id=rec.event_id,
+                         approval_id=rec.approval_id, reason=reason)
+        raise ApprovalError(reason, 409, "revalidation_failed")
+
     def _replay(self, rec: ApprovalRecord, principal: str | None, action: str) -> ApprovalError:
         metrics.record_security("approval_replay_attempt")
         self.store.audit("approval_replay_attempt", principal=principal, event_id=rec.event_id,
@@ -529,6 +541,8 @@ class SecurityGateway:
         if rec.status != ApprovalStatus.PENDING:
             raise self._replay(rec, reviewer, "approve" if approve else "deny")
 
+        if not self.approvals.verify_approvals(rec):
+            self._fail_record(rec, reviewer, note, now, RECORD_TAMPERED)
         ids = sorted(reviewer_ids or ({f"name:{reviewer}"} if reviewer else set()))
         if (self._sod_active() and self.policy.approvals.get("forbid_self_approval", True)
                 and set(ids) & set(rec.submitter_ids)):
@@ -569,12 +583,7 @@ class SecurityGateway:
                 raise self._replay(self.state.get_approval(approval_id) or rec, reviewer, "approve")
             rec = self.state.get_approval(approval_id) or rec          # "full" or "tampered": final path
             if outcome == "tampered" or not self.approvals.verify_approvals(rec):
-                self.approvals.transition(approval_id, ApprovalStatus.DENIED, now=now, decided_by=reviewer,
-                                          note=note, resolution="revalidation_failed: approver list does not verify")
-                metrics.record_security("approval_revalidation_failed")
-                self.store.audit("approval_revalidation_failed", principal=reviewer, event_id=rec.event_id,
-                                 approval_id=approval_id, reason="approver list")
-                raise ApprovalError("approver list does not verify", 409, "revalidation_failed")
+                self._fail_record(rec, reviewer, note, now, RECORD_TAMPERED)
             if any(set(a["ids"]) & set(ids) for a in rec.approvals):
                 raise ApprovalError("this principal has already approved the call", 409, "duplicate_approver")
         prior = list(rec.approvals)

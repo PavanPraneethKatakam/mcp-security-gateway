@@ -141,5 +141,8 @@ class OIDCVerifier:
             raise OIDCError(401, "missing claim sub")
         groups = claims.get(self.groups_claim)
         groups_t = tuple(g for g in groups if isinstance(g, str)) if isinstance(groups, list) else ()
-        email = claims.get("email") if isinstance(claims.get("email"), str) else None
+        # Only an e-mail the provider has verified counts (many IdPs let users edit their e-mail); otherwise the
+        # person is identified and named by ``sub`` alone.
+        email = claims.get("email") if isinstance(claims.get("email"), str) and claims.get("email_verified") is True \
+            else None
         return OIDCIdentity(sub, email, groups_t)

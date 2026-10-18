@@ -86,6 +86,7 @@ class ApprovalManager:
             submitter=submitter, submitter_ids=sorted(submitter_ids or []),
             required_approvals=max(1, int(required_approvals)),
         )
+        record.approvals_mac = self.approvals_mac(record, [])
         self.state.create_approval(record, canonical_request(request))
         self._audit("approval_requested", event_id=event_id, approval_id=record.approval_id,
                     tool=record.tool, agent_id=record.agent_id, session_id=record.session_id,
@@ -95,18 +96,20 @@ class ApprovalManager:
 
     # ------------------------------------------------------------------ approver list
     def approvals_mac(self, rec: ApprovalRecord, approvals: list[dict[str, Any]]) -> str | None:
-        """HMAC over the approver list, bound to the record and its request (store edits fail closed)."""
+        """HMAC over the separation-of-duties fields (submitter identities, required count, approver list), bound
+        to the record and its request: a store edit to any of them fails closed."""
         key = self.keyring.hmac_key(rec.key_id or DEFAULT_KID)
         if key is None:
             return None
-        body = json.dumps([rec.approval_id, rec.request_hash,
+        body = json.dumps([rec.approval_id, rec.request_hash, sorted(rec.submitter_ids), rec.required_approvals,
                            [[a["principal"], sorted(a["ids"]), a["at"]] for a in approvals]],
                           sort_keys=True, separators=(",", ":"))
         return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
     def verify_approvals(self, rec: ApprovalRecord) -> bool:
-        if not rec.approvals:
-            return rec.approvals_mac is None
+        if rec.approvals_mac is None:
+            # Only a record created before records carried a key id (and a MAC) may lack one.
+            return rec.key_id is None and not rec.approvals and not rec.submitter_ids and rec.required_approvals == 1
         try:
             expected = self.approvals_mac(rec, rec.approvals)
         except (KeyError, TypeError):

@@ -54,14 +54,16 @@ Rotate the keys that sign approval records by adding a new current key, waiting 
 
    Expected: the TTL shown matches `approvals.ttl_seconds` and that time has passed. The `--check` flag in the next step is the authoritative guard.
 
-5. Retire the old kid, with the pending-approval check.
+5. Check for pending approvals that still use the old kid — inside the gateway container, which has the shared state backend (on the host `--check` refuses to run, because it would only see an empty in-memory store) — then retire it on the host.
 
    ```sh
+   docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml --env-file deploy/production/.env.production \
+     exec gateway python scripts/rotate_secret.py approval retire --kid <old-kid> --check --out /tmp/check.env
    set -a; . deploy/production/.env.production; set +a
-   python scripts/rotate_secret.py approval retire --kid <old-kid> --check --out deploy/production/secrets/approval-next.env
+   python scripts/rotate_secret.py approval retire --kid <old-kid> --out deploy/production/secrets/approval-next.env
    ```
 
-   Expected: `retired <old-kid>; deploy deploy/production/secrets/approval-next.env`. If any approval still pending is signed with that kid, the CLI refuses with `N pending approval(s) still use <old-kid>`; wait for them or, only when those approvals are known dead, add `--force`.
+   Expected: the container run prints `retired <old-kid>` (its output file stays in the container and is discarded); the host run writes the new keyring. If any approval still pending is signed with that kid, the container run refuses with `N pending approval(s) still use <old-kid>`: wait for them to be resolved or expire. Records whose TTL has passed do not count (the gateway sweeps them at startup too). If you deploy anyway, the gateway refuses to start until those records expire, or with `GATEWAY_APPROVAL_ALLOW_ORPHANED=true` (they then fail closed).
 
 6. Merge and deploy again.
 
@@ -104,9 +106,19 @@ Replace an API key with a new one under a new name, switch the client over, then
      --file deploy/production/secrets/api_keys.json --name research-bot
    ```
 
-   Expected: `retired research-bot`; within 5 s requests with the old key are rejected. No restart.
+   Expected: `retired research-bot`; within 5 s requests with the old key are rejected. No restart. The CLI rewrites the file in place: the key file reaches the container as a single-file bind mount, which keeps showing the old content if the file is replaced by a new one (as editors that save via rename do). Edit it only with the CLI, or restart the gateway after a manual edit.
 
-4. Watch for expiry warnings on keys created with `--days`.
+4. Confirm the old key is refused (do not skip this after a revocation):
+
+   ```sh
+   read -rsp 'old key: ' OLD_KEY; echo
+   printf 'header = "Authorization: Bearer %s"\n' "$OLD_KEY" | curl -sk -o /dev/null -w '%{http_code}\n' -K - https://127.0.0.1:9443/events
+   unset OLD_KEY
+   ```
+
+   Expected: `401`.
+
+5. Watch for expiry warnings on keys created with `--days`.
 
    Expected: the gateway audits `credential_expiring` 14 days before a key's expiry; when that appears for a name, start again at step 1 for that name.
 

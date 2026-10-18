@@ -48,6 +48,10 @@ def _pending_by_kid(kid: str) -> int:
     from app.mcp.schemas import ApprovalStatus
 
     s = get_settings()
+    if s.state_backend not in ("sqlite", "redis"):
+        raise SystemExit("--check needs the gateway's shared state backend (GATEWAY_STATE_BACKEND=sqlite|redis and "
+                         "its path/URL); run it inside the gateway container: docker compose ... exec gateway "
+                         "python scripts/rotate_secret.py approval retire --kid KID --check --out FILE")
     store = build_state_store(s.state_backend, s.state_db_file, _current(), s.is_production,
                               redis_url=s.redis_url, redis_prefix=s.redis_prefix)
     return sum(1 for r in store.list_approvals()
@@ -97,10 +101,21 @@ def apikey(args: argparse.Namespace) -> None:
         data.append(entry)
     else:
         data = [d for d in data if d.get("name") != args.name]
+    text = json.dumps(data, indent=2) + "\n"
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    parse_keys("", tmp)                                   # validate before replacing the live file
-    os.replace(tmp, path)
+    tmp.write_text(text)
+    try:
+        parse_keys("", tmp)                               # validate before touching the live file
+    finally:
+        tmp.unlink(missing_ok=True)
+    # Rewrite in place (same inode): Docker file secrets are bind mounts pinned to the inode, so a replaced file
+    # would never reach the running gateway. The gateway re-reads the file within 5 s.
+    with open(path, "r+" if path.exists() else "w") as f:
+        f.seek(0)
+        f.write(text)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
     if args.action == "add":
         print(f"added {args.name}; the key is shown once:")
         print(token)

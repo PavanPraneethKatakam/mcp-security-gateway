@@ -141,3 +141,10 @@ def test_garbage_jwt_is_a_401(verifier):
     with pytest.raises(OIDCError) as err:
         verifier.verify(b64({"alg": "RS256", "kid": "k"}) + ".!!!.###")
     assert err.value.status == 401
+
+
+@pytest.mark.parametrize("verified", [False, None, "true"])
+def test_unverified_email_is_not_used(verifier, idp, verified):
+    """An e-mail the IdP has not verified (often user-editable) must not become an identity."""
+    ident = verifier.verify(idp.mint(email_verified=verified))
+    assert ident.email is None and ident.subject == "user-1"
