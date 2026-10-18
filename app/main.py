@@ -27,6 +27,7 @@ from app.config import get_policy, get_settings
 from app.gateway.approval import ApprovalError
 from app.gateway.factory import build_gateway
 from app.gateway.gateway import SecurityGateway, default_analyzers
+from app.gateway.store import TABLES
 from app.mcp.schemas import ApprovalStatus, GatewayResponse, ToolCallRequest
 from app.mcp.tools import reset_sandbox
 from app.security.anomaly_detector import get_anomaly_detector, reset_anomaly_detector
@@ -374,6 +375,23 @@ async def audit_log(request: Request, limit: int = Query(200, ge=1, le=2000), ki
 @app.get("/audit/verify")
 async def audit_verify(request: Request, _: Principal = require(*VIEWER)) -> dict[str, Any]:
     return gw(request).store.verify_integrity()
+
+
+@app.get("/audit/heads")
+async def audit_heads(request: Request, at: str | None = None, _: Principal = require(*VIEWER)) -> dict[str, Any]:
+    """Chain heads (epoch, rows, last hash per table) for off-box verification. ``at=table:rows,...`` adds the
+    chain hash after the first ``rows`` rows of each named table."""
+    store = gw(request).store
+    out = store.heads()
+    if at:
+        wanted: dict[str, int] = {}
+        for item in at.split(",")[:10]:
+            table, sep, rows = item.partition(":")
+            if not sep or table not in TABLES or not rows.isdigit():
+                raise HTTPException(400, "at must be table:rows[,table:rows] with tables " + ", ".join(TABLES))
+            wanted[table] = int(rows)
+        out["at"] = {t: store.chain_at(t, n) for t, n in wanted.items()}
+    return out
 
 
 # ---------------------------------------------------------------------- approvals
