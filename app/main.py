@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app import __version__
 from app.api.auth import Authenticator, AuthError, Principal, client_address
 from app.config import get_policy, get_settings
 from app.gateway.approval import ApprovalError
@@ -72,7 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Adaptive MCP Security Gateway", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="Adaptive MCP Security Gateway", version=__version__, lifespan=lifespan)
 
 # Web console (dashboard/web): a static single-page app that only talks to the API routes below.
 WEB_CONSOLE_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "web"

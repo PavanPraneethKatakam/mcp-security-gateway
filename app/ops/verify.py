@@ -70,6 +70,12 @@ def _table_chain(store: ObjectStore, epoch: str, table: str, problems: list[str]
     return hashes
 
 
+def shipped_chains(store: ObjectStore, epoch: str) -> dict[str, list[str]]:
+    """Per table, the chain hashes after rows 1..N of the shipped copy of ``epoch`` (as far as it verifies)."""
+    problems: list[str] = []
+    return {t: _table_chain(store, epoch, t, problems) for t in TABLES}
+
+
 def _hash_at(hashes: list[str], rows: int) -> str | None:
     if rows == 0:
         return GENESIS
