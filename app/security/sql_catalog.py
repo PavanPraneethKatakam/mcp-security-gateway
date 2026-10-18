@@ -5,7 +5,6 @@ itself: it compiles the statement with ``EXPLAIN`` against a schema-only, in-mem
 database and records SQLite's authorizer callbacks. The engine that will run the statement is the one
 that reads it, so the gateway and the database cannot disagree about what it means (no parser
 differential). ``EXPLAIN`` compiles without executing, and the catalog holds no data.
-Design: docs/superpowers/specs/2026-10-15-argument-policy-design.md §5.2
 """
 
 from __future__ import annotations

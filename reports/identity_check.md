@@ -1,7 +1,6 @@
 # Identity & secrets (sub-project D) — evidence
 
-Branch `feature/identity-secrets`. Spec: `docs/superpowers/specs/2026-10-17-identity-secrets-design.md`;
-plan: `docs/superpowers/plans/2026-10-17-identity-secrets.md`.
+Branch `feature/identity-secrets`.
 
 ## Tests
 

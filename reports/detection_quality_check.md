@@ -1,7 +1,6 @@
 # Detection quality — evidence
 
-Branch `feature/detection-quality`, 2026-10-17. Design: `docs/superpowers/specs/2026-10-17-detection-quality-design.md`;
-plan: `docs/superpowers/plans/2026-10-17-detection-quality.md`. Raw outputs: `reports/baseline_c/` (before, B head,
+Branch `feature/detection-quality`, 2026-10-17. Raw outputs: `reports/baseline_c/` (before, B head,
 model A) and `reports/c_eval/` (after: `A_canon` = model A + canonicaliser, `D_canon` = experiment D + canonicaliser,
 `bench`, `latency_*`, `gate.json`).
 

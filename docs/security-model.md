@@ -112,7 +112,7 @@ OIDC client secret: Docker secret file; cookie secret: rotating it signs everyon
 
 Least privilege extends from *which tool* to *what the tool is used for*. Each tool in the registry declares an
 `argument_kind` (`sql_read`, `sql_write`, `path`, `url`, `email`, `shell`, `table_export`), and each agent manifest
-carries typed `argument_rules` per tool. Design: `docs/superpowers/specs/2026-10-15-argument-policy-design.md`.
+carries typed `argument_rules` per tool.
 
 - **SQL by compilation.** The statement is compiled with `EXPLAIN` against a schema-only in-memory copy of the
   tool database (`config/schema.sql`); SQLite's authorizer reports every table, column and operation, including
@@ -237,7 +237,7 @@ text. Evidence: `reports/detection_quality_check.md`.
 ## 8a. Output guard — IMPLEMENTED
 
 `OutputGuard` (`app/gateway/output_guard.py`) runs after a tool executed and before its result is
-returned, on direct calls and on approved calls. Design: `docs/superpowers/specs/2026-10-15-output-guard-design.md`.
+returned, on direct calls and on approved calls.
 
 - **Injection.** Natural-language strings in the result are split into exact, non-overlapping sentence
   segments and scored in one batch by the injection detector. Segments ≥ `session.taint_threshold` are

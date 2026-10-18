@@ -1,6 +1,6 @@
 # Output guard — regression evidence
 
-Branch `feature/output-guard`, 2026-10-15. Design: `docs/superpowers/specs/2026-10-15-output-guard-design.md`.
+Branch `feature/output-guard`, 2026-10-15.
 
 ## Tests
 

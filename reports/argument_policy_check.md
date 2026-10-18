@@ -1,6 +1,6 @@
 # Argument policy — evaluation impact
 
-Branch `feature/argument-policy`, 2026-10-15. Design: `docs/superpowers/specs/2026-10-15-argument-policy-design.md`.
+Branch `feature/argument-policy`, 2026-10-15.
 
 ## Tests
 

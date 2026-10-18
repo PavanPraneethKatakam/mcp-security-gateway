@@ -274,7 +274,7 @@ OUTPUT_GUARD_CONDITIONS = ("tainted", "external_call", "sanitised")
 
 
 class OutputGuardSpec(_Strict):
-    """What the agent receives from a tool (docs/superpowers/specs/2026-10-15-output-guard-design.md)."""
+    """What the agent receives from a tool."""
 
     enabled: bool = True
     min_chars: int = Field(default=12, ge=1, le=1000)

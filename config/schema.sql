@@ -1,5 +1,5 @@
 -- Schema of the sandbox tool database, used by the gateway to compile SQL for argument rules
--- (docs/superpowers/specs/2026-10-15-argument-policy-design.md). Keep in sync with app/mcp/tools.py;
+-- Keep in sync with app/mcp/tools.py;
 -- tests/unit/test_sql_catalog.py::test_schema_file_matches_sandbox fails on drift.
 CREATE TABLE users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

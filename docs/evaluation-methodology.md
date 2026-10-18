@@ -444,7 +444,7 @@ workflow shows, which the model will still treat as novel. The fix does not make
 
 ## 9. Detection quality (sub-project C)
 
-Design `docs/superpowers/specs/2026-10-17-detection-quality-design.md`; evidence `reports/detection_quality_check.md`.
+Evidence: `reports/detection_quality_check.md`.
 
 - **Baseline.** Captured on the previous branch head before any change (`reports/baseline_c/`).
 - **Unseen obfuscations.** Section B gains four transforms the canonicaliser was not designed against (Greek and

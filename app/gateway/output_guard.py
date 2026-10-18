@@ -3,8 +3,7 @@
 Runs after a tool executed and before its result is returned. Segments that score as prompt
 injection are replaced by a marker (a string is withheld when most of it would be removed), and once
 a session is risky, PII is masked. Pure: no I/O and no shared state; the gateway persists the sticky
-``SessionState.pii_guard`` flag and records the outcome. Design:
-docs/superpowers/specs/2026-10-15-output-guard-design.md
+``SessionState.pii_guard`` flag and records the outcome.
 """
 
 from __future__ import annotations

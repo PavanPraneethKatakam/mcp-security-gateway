@@ -2,7 +2,7 @@
 
 One checker per argument kind; every checker fails closed (an argument that is missing, has the wrong
 type or cannot be fully understood is a violation). SQL is analysed by compiling it against a schema-only
-catalog (``app.security.sql_catalog``). Design: docs/superpowers/specs/2026-10-15-argument-policy-design.md
+catalog (``app.security.sql_catalog``).
 """
 
 from __future__ import annotations
