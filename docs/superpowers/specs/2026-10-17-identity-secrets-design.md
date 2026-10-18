@@ -58,14 +58,15 @@ Non-goals
 
 ### 4.2 Roles
 
-Policy section `identity:` (strict model, unknown keys rejected):
+Issuer, audience and (optional) `jwks_uri` come from Settings (`GATEWAY_OIDC_ISSUER`, `GATEWAY_OIDC_AUDIENCE`,
+`GATEWAY_OIDC_JWKS_URI`); OIDC is enabled iff `GATEWAY_OIDC_ISSUER` is set. Reason: issuer URLs are per deployment;
+one `policy.yaml` serves every deployment.
+
+Policy section `identity:` (strict model, unknown keys rejected) keeps the per-policy parts:
 
 ```yaml
 identity:
   oidc:
-    enabled: false                 # dev/test default; production with OIDC requires true + issuer/audience
-    issuer: https://login.example.com/realms/gateway
-    audience: gateway-console
     groups_claim: groups
     role_map: {gateway-admins: admin, gateway-operators: operator, gateway-viewers: viewer}
     max_token_age_seconds: 3600
@@ -83,6 +84,9 @@ principals can never get the `agent` role.
 
 ### 4.4 Deployment
 
+OIDC is an opt-in overlay (`deploy/production/docker-compose.oidc.yml` + `Caddyfile.oidc`); the Basic-Auth stack
+stays available unchanged (it is what the Azure/presentation deployment runs).
+
 `deploy/production/`: an `oauth2-proxy` service (OIDC provider = configured issuer, PKCE, cookie secret from a
 Docker secret, `--set-authorization-header`), Caddy `:8443` uses `forward_auth` to it and passes
 `Authorization: Bearer <id_token>` to the gateway. The Basic Auth block and the injected operator service key are
@@ -96,8 +100,8 @@ importable realm gives a reproducible end-to-end test.
 - A call submitted with an OIDC token: the submitter is that person.
 - A call submitted with an agent API key: the key may carry `owner` (an OIDC `sub` or e-mail, set in
   `GATEWAY_API_KEYS_FILE`); the owner is the submitter. Keys without an owner have no human submitter.
-- `ApprovalRecord` gains `submitter: str | None` (fixed at creation) and `approvals: list[ApproverEntry]`
-  (`principal`, `email`, `at`).
+- `ApprovalRecord` gains `submitter: str | None` (fixed at creation) and `approvals`, a list of
+  `{"principal", "ids", "at"}` dicts (`ids` = the approver's identities, used for duplicate detection).
 
 ### 5.2 Rules (policy section `approvals:`)
 
@@ -106,7 +110,13 @@ approvals:
   ttl_seconds: 900                 # existing
   forbid_self_approval: true
   two_person_tools: [shell_command, database_update, export_data]
+  separation_of_duties: oidc       # oidc | always | off
 ```
+
+- `separation_of_duties`: the self-approval and two-person rules apply when OIDC is configured (`oidc`, shipped),
+  always, or never. Self-approval compares identities: OIDC `sub:`/`email:`, key owner, and API-key name
+  `key:<name>`. Reason: the Basic-Auth console uses one service key for submitting scenarios and approving, which
+  the rules would otherwise lock out.
 
 - An approve/deny by the submitter → 403, audited (`self_approval_attempt`); the record is unchanged.
 - One-person tools: first approval → APPROVED (existing path).
@@ -149,7 +159,8 @@ approvals:
 
 - Redis: ACL user `gateway` with two passwords during rotation (`ACL SETUSER gateway >new` then `<old`);
   `make_secrets.py` and the runbook implement the steps; the gateway reads `GATEWAY_REDIS_URL` from a secret file,
-  re-read on connection failure.
+  re-read on connection failure. Rotation = ACL dual password + restart of the gateway container (single-VM stack;
+  a rolling restart with several replicas avoids the blip). The gateway does not re-read the Redis URL at runtime.
 - oauth2-proxy client secret and cookie secret: Docker secret files; rotation = replace file + restart oauth2-proxy
   only. oauth2-proxy cannot accept two cookie secrets at once, so rotating the cookie secret signs every user out
   once (documented); rotating the client secret is invisible to users if the IdP allows two active client secrets.
@@ -158,6 +169,11 @@ approvals:
 
 Every reload, rotation, retirement and refused retirement is an `audit_log` row (`secret_rotated`,
 `secret_retired`, `config_reload_failed`) without secret material. Runbook: `docs/operations-rotation.md`.
+The offline CLI cannot write to the audit log; the gateway audits `approval_keyring_loaded` (kids only) at
+startup, `api_keys_reloaded` / `config_reload_failed` on reload and `credential_expiring`; the CLI prints the change
+it made.
+
+Policy version bumps to `2026.10-3` (new `identity` section and `approvals` fields).
 
 ## 7. Testing
 
