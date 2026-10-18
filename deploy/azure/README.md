@@ -14,7 +14,7 @@ mode, password-protected Redis), on a public VM with Let's Encrypt certificates.
 ```bash
 # on the VM, in the repository copy. Model weights are copied separately and must be readable by the container
 # user (uid 10001): chmod 644 app/models/prompt_classifier/model.safetensors
-python3 deploy/production/make_secrets.py
+python3 deploy/production/make_secrets.py            # an existing deployment instead: make_secrets.py --upgrade (once)
 IP=$(curl -s https://api.ipify.org)
 docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml -f deploy/azure/docker-compose.azure.yml \
     --env-file deploy/production/.env.production up -d --build   # with CONSOLE_SITE and API_SITE exported
@@ -43,3 +43,10 @@ Remove everything: `az group delete -n mcp-gw-rg`.
   VERIFY_REPORT=azure_deployment_check python3 deploy/production/verify.py`)
 - Problems found only on a real Linux host, both fixed: the key-digest secret and the model weights were mode 600, which
   the container user cannot read through a bind mount (macOS/Colima file sharing had hidden it).
+
+## Operations (off-box audit, backups, e-mail alerts)
+
+Optional: `python3 deploy/production/make_secrets.py --ops`, `deploy/azure/storage-setup.sh`, add
+`-f deploy/production/docker-compose.ops.yml` to the compose command above, and deploy the outside watcher with
+`deploy/azure/watcher-deploy.sh`. The watcher knows the VM is usually deallocated: stopping it never sends an alert.
+Details: `docs/operations.md`.

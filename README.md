@@ -155,6 +155,14 @@ closed, applies to approved calls too, never changes decisions, and records coun
 — never the removed text. Configured in the `output_guard:` section of `config/policy.yaml`; details in
 [`docs/security-model.md`](docs/security-model.md#8a-output-guard--implemented).
 
+### Operations (`app/ops/`)
+
+An ops sidecar ships every audit row and the hash-chain heads to create-only, immutable storage outside the VM,
+takes verified backups of the audit store and Redis, and e-mails the owner when an incident starts and when it clears
+(failed-login bursts, approval replays, integrity failures, backlog, failed backups). An outside watcher (Azure
+Function) reports a gateway that is down while the VM is running, never a VM stopped on purpose. Details:
+[`docs/operations.md`](docs/operations.md).
+
 ### MCP sandbox tools (`app/mcp/server.py`, `app/mcp/client.py`)
 
 Ten sandboxed tools: `read_file`, `search_files`, `get_user_profile`, `database_query`, `write_file`, `http_request`, `export_data`, `database_update`, `send_email` (simulated; recorded in the outbox, never delivered), `shell_command` (simulated, allowlisted shell). The gateway executes them through `MCPToolExecutor` — it never calls tool functions directly. `build_gateway_proxy_server` exposes the same tools but routes every handler through the gateway.
@@ -215,6 +223,8 @@ Copy `.env.example` to `.env` and adjust. Every setting is optional; defaults wo
 | `GATEWAY_APPROVAL_SECRETS` | Rotatable approval keyring `kid:secret,kid:secret` (first = current, each ≥ 32 chars); required in production (or `GATEWAY_APPROVAL_SECRET`), shared by replicas. Rotate with `scripts/rotate_secret.py`. |
 | `GATEWAY_APPROVAL_SECRET` | Single approval secret (≥ 32 chars); used as keyring entry `default` when `GATEWAY_APPROVAL_SECRETS` is unset. |
 | `GATEWAY_APPROVAL_ALLOW_ORPHANED` | `false`: startup refuses pending approvals whose key was removed from the keyring. |
+| `OPS_AUDIT_STORE_URL` / `OPS_BACKUP_STORE_URL` / `OPS_STORE_DIR` | Ops sidecar: off-box store SAS URLs (from `deploy/azure/storage-setup.sh`), or a local `file://` directory. |
+| `OPS_ALERT_TO` / `OPS_SMTP_USER` / `OPS_SMTP_HOST` / `OPS_SMTP_PORT` / `OPS_SMTP_PASSWORD_FILE` | Alert e-mail (set by `make_secrets.py --ops`; the password is a Docker secret file). |
 | `GATEWAY_OIDC_ISSUER` / `GATEWAY_OIDC_AUDIENCE` / `GATEWAY_OIDC_JWKS_URI` | OIDC sign-in (enabled when the issuer is set): ID tokens are verified against the provider's JWKS; roles come from `identity.oidc.role_map` in `config/policy.yaml`. |
 | `GATEWAY_API_TOKEN` | Bearer token that agents (HTTP mode), `scripts/demo.py --api` and the Streamlit dashboard send. |
 | `GATEWAY_INJECTION_CACHE_SIZE` | LRU cache of classifier results per text segment (default 2048; 0 disables). |
@@ -406,7 +416,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **774 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **883 passed, 3 expected failures (`xfail`, documented known limitations)**.
 Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
 Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
 

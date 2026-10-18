@@ -20,8 +20,8 @@ COPY . .
 # or run `python scripts/train.py --model injection`; without it the rule-based fallback is used.
 RUN python scripts/setup.py \
  && useradd --create-home --uid 10001 gateway \
- && mkdir -p /app/data /app/state \
- && chown -R gateway:gateway /app/data /app/state
+ && mkdir -p /app/data /app/state /app/ops-state \
+ && chown -R gateway:gateway /app/data /app/state /app/ops-state
 
 USER gateway
 EXPOSE 8000 8501

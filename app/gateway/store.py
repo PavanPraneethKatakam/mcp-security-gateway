@@ -23,6 +23,9 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -44,20 +47,36 @@ _TABLES = (
     " principal TEXT, event_id TEXT, approval_id TEXT, data TEXT NOT NULL, chain_hash TEXT NOT NULL)",
 )
 _IMMUTABLE = ("events", "event_annotations", "audit_log")
+TABLES = _IMMUTABLE
+_META = "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
 
 
 def _digest(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
+def chain_step(table: str, prev: str, row: dict[str, Any]) -> str:
+    """Next chain hash for ``row`` (a dict of the table's columns) after ``prev``. The single definition used by
+    ``verify_integrity`` and by off-box verification of shipped rows."""
+    if table == "events":
+        return _digest(prev, row["event_id"], hashlib.sha256(row["body"].encode()).hexdigest())
+    if table == "event_annotations":
+        return _digest(prev, row["event_id"], row["kind"], row["data"])
+    if table == "audit_log":
+        return _digest(prev, row["kind"], row["principal"] or "", row["event_id"] or "", row["approval_id"] or "",
+                       row["data"], repr(row["ts"]))
+    raise ValueError(f"unknown audit table {table!r}")
+
+
 class EventStore:
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = db_path
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=10.0,
                                      isolation_level=None)   # explicit transactions only
         self._conn.execute("PRAGMA busy_timeout=10000")
         self._conn.execute("PRAGMA journal_mode=WAL")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()        # re-entrant: read_snapshot() wraps the other readers
         with self._lock:
             self._migrate_legacy()
             self._create()
@@ -66,6 +85,10 @@ class EventStore:
     def _create(self) -> None:
         for stmt in _TABLES:
             self._conn.execute(stmt)
+        # Mutable metadata: the epoch identifies one continuous history; a demo reset starts a new one.
+        self._conn.execute(_META)
+        for key, value in (("epoch", uuid.uuid4().hex), ("epoch_started_at", repr(time.time()))):
+            self._conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)", (key, value))
         for table in _IMMUTABLE:
             for op in ("UPDATE", "DELETE"):
                 self._conn.execute(
@@ -206,33 +229,67 @@ class EventStore:
         """Recompute every hash chain. Returns {"ok": bool, "tables": {...}}."""
         report: dict[str, Any] = {}
         with self._lock:
-            prev, bad, n = GENESIS, None, 0
-            for eid, body, chain in self._conn.execute("SELECT event_id, body, chain_hash FROM events ORDER BY rowid"):
-                prev = _digest(prev, eid, hashlib.sha256(body.encode()).hexdigest())
-                n += 1
-                if prev != chain and bad is None:
-                    bad = eid
-            report["events"] = {"rows": n, "ok": bad is None, "first_bad": bad}
-
-            prev, bad, n = GENESIS, None, 0
-            for seq, eid, kind, data, chain in self._conn.execute(
-                    "SELECT seq, event_id, kind, data, chain_hash FROM event_annotations ORDER BY seq"):
-                prev = _digest(prev, eid, kind, data)
-                n += 1
-                if prev != chain and bad is None:
-                    bad = seq
-            report["event_annotations"] = {"rows": n, "ok": bad is None, "first_bad": bad}
-
-            prev, bad, n = GENESIS, None, 0
-            for seq, ts, kind, principal, eid, aid, data, chain in self._conn.execute(
-                    "SELECT seq, ts, kind, principal, event_id, approval_id, data, chain_hash "
-                    "FROM audit_log ORDER BY seq"):
-                prev = _digest(prev, kind, principal or "", eid or "", aid or "", data, repr(ts))
-                n += 1
-                if prev != chain and bad is None:
-                    bad = seq
-            report["audit_log"] = {"rows": n, "ok": bad is None, "first_bad": bad}
+            for table in TABLES:
+                prev, bad, n = GENESIS, None, 0
+                for row in self._iter_rows(table, 0):
+                    prev = chain_step(table, prev, row)
+                    n += 1
+                    if prev != row["chain_hash"] and bad is None:
+                        bad = row["event_id"] if table == "events" else row["seq"]
+                report[table] = {"rows": n, "ok": bad is None, "first_bad": bad}
         return {"ok": all(t["ok"] for t in report.values()), "tables": report}
+
+    # ------------------------------------------------------------------ export / heads
+    def _iter_rows(self, table: str, rowid: int, limit: int = -1) -> Any:
+        if table not in TABLES:
+            raise ValueError(f"unknown audit table {table!r}")
+        cur = self._conn.execute(f"SELECT rowid AS _rowid_, * FROM {table} WHERE rowid > ? "  # noqa: S608
+                                 "ORDER BY rowid LIMIT ?", (rowid, limit))
+        names = ["rowid" if d[0] == "_rowid_" else d[0] for d in cur.description]
+        for values in cur:
+            yield dict(zip(names, values, strict=True))
+
+    def rows_after(self, table: str, rowid: int, limit: int) -> list[dict[str, Any]]:
+        """Rows with rowid > ``rowid`` in rowid order, all columns plus ``rowid`` (stored, redacted form)."""
+        with self._lock:
+            return list(self._iter_rows(table, rowid, limit))
+
+    @contextmanager
+    def read_snapshot(self) -> Iterator[None]:
+        """One read transaction: every read inside sees the same database state, even while another process (the
+        gateway, for the ops sidecar) appends or resets."""
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                yield
+            finally:
+                self._conn.execute("COMMIT")
+
+    @property
+    def epoch(self) -> str:
+        with self._lock:
+            return self._conn.execute("SELECT value FROM meta WHERE key='epoch'").fetchone()[0]
+
+    def heads(self) -> dict[str, Any]:
+        """Chain head of every table: row count, last rowid, last chain hash (GENESIS when empty)."""
+        with self.read_snapshot():
+            epoch = self._conn.execute("SELECT value FROM meta WHERE key='epoch'").fetchone()[0]
+            tables = {}
+            for table in TABLES:
+                n, last = self._conn.execute(f"SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM {table}").fetchone()  # noqa: S608
+                tables[table] = {"rows": n, "last_rowid": last, "chain_hash": self._last_chain(table)}
+        return {"epoch": epoch, "tables": tables}
+
+    def chain_at(self, table: str, rows: int) -> str | None:
+        """Chain hash after the first ``rows`` rows (GENESIS for 0); None if the table has fewer rows."""
+        if table not in TABLES:
+            raise ValueError(f"unknown audit table {table!r}")
+        if rows <= 0:
+            return GENESIS
+        with self._lock:
+            row = self._conn.execute(f"SELECT chain_hash FROM {table} ORDER BY rowid LIMIT 1 OFFSET ?",  # noqa: S608
+                                     (rows - 1,)).fetchone()
+        return row[0] if row else None
 
     # ------------------------------------------------------------------ admin
     def clear(self) -> None:
@@ -241,6 +298,8 @@ class EventStore:
             for table in _IMMUTABLE:
                 self._conn.execute(f"DROP TABLE IF EXISTS {table}")  # noqa: S608 — fixed names
             self._create()
+            for key, value in (("epoch", uuid.uuid4().hex), ("epoch_started_at", repr(time.time()))):
+                self._conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
 
     def export_jsonl(self, path: Path) -> int:
         events = self.list(limit=10**9)
