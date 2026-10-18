@@ -1,3 +1,4 @@
 user default off
 user gateway on #{GATEWAY_REDIS_PASSWORD_SHA256} ~mcpgw:* &* +@all -@dangerous +info
 user ops on #{OPS_REDIS_PASSWORD_SHA256} ~* &* +@all
+user backup on #{BACKUP_REDIS_PASSWORD_SHA256} resetchannels -@all +bgsave +info +ping

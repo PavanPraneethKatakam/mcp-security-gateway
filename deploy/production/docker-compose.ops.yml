@@ -1,0 +1,45 @@
+# Ops sidecar: off-box audit shipping + anchors, backups, e-mail alerts (docs/operations.md).
+#   python deploy/production/make_secrets.py --ops        # alert address, SMTP account, app password (asked)
+#   deploy/azure/storage-setup.sh                         # OPS_AUDIT_STORE_URL / OPS_BACKUP_STORE_URL (SAS, create-only)
+#   docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml \
+#       -f deploy/production/docker-compose.ops.yml --env-file deploy/production/.env.production up -d
+#   docker compose ... exec ops python -m app.ops.sidecar --test-email
+services:
+  ops:
+    image: mcp-security-gateway
+    restart: unless-stopped
+    command: ["python", "-m", "app.ops.sidecar"]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    # A clean stop runs the shutdown backup (Redis BGSAVE waits up to 120 s).
+    stop_grace_period: 150s
+    environment:
+      OPS_DB_PATH: /app/data/audit_events.db
+      OPS_STATE_DIR: /app/ops-state
+      OPS_AUDIT_STORE_URL: ${OPS_AUDIT_STORE_URL:-}
+      OPS_BACKUP_STORE_URL: ${OPS_BACKUP_STORE_URL:-}
+      OPS_STORE_DIR: ${OPS_STORE_DIR:-}
+      OPS_REDIS_URL: redis://backup:${REDIS_BACKUP_PASSWORD:?run make_secrets.py --ops}@redis:6379/0
+      OPS_REDIS_DUMP_DIR: /redisdata
+      OPS_ALERT_TO: ${OPS_ALERT_TO:?run make_secrets.py --ops}
+      OPS_SMTP_USER: ${OPS_SMTP_USER:?run make_secrets.py --ops}
+      OPS_SMTP_HOST: ${OPS_SMTP_HOST:-smtp.gmail.com}
+      OPS_SMTP_PORT: ${OPS_SMTP_PORT:-587}
+      OPS_SMTP_PASSWORD_FILE: /run/secrets/ops_smtp_password
+      OPS_CONSOLE_URL: ${OPS_CONSOLE_URL:-}
+      OPS_PRODUCTION: "true"
+      OPS_INSTANCE: ${OPS_INSTANCE:-gateway-vm}
+    volumes:
+      - gateway-data:/app/data            # the audit store (read by the shipper; online backup API)
+      - redis-data:/redisdata:ro          # dump.rdb written by BGSAVE
+      - ops-state:/app/ops-state          # cursor, incident book, backup schedule
+    secrets:
+      - ops_smtp_password
+
+secrets:
+  ops_smtp_password:
+    file: ./deploy/production/secrets/ops_smtp_password
+
+volumes:
+  ops-state:

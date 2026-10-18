@@ -4,6 +4,7 @@
     python deploy/production/make_secrets.py --upgrade   # existing deployment: add the keyring + users.acl
     python deploy/production/make_secrets.py --oidc      # OIDC overlay: oauth2-proxy client/cookie secrets
     python deploy/production/make_secrets.py --keycloak  # OIDC overlay + the local Keycloak test realm
+    python deploy/production/make_secrets.py --ops       # alert e-mail (ops sidecar); asks, nothing on argv
 
 Writes, under deploy/production/:
   secrets/api_keys.json   key DIGESTS only (SHA-256), mounted into the gateway as a Docker secret (mode 644)
@@ -24,6 +25,8 @@ bcrypt by Caddy itself (docker run caddy hash-password), so no hashing library i
 from __future__ import annotations
 
 import argparse
+import getpass
+import re
 import base64
 import hashlib
 import json
@@ -43,12 +46,13 @@ def caddy_hash(password: str) -> str:
     return out.stdout.strip()
 
 
-def write_acl(sdir: Path, redis_password: str, admin_password: str) -> None:
+def write_acl(sdir: Path, redis_password: str, admin_password: str, backup_password: str) -> None:
     template = (HERE / "redis-users.acl.template").read_text()
     acl = sdir / "users.acl"
     acl.write_text(template
                    .replace("{GATEWAY_REDIS_PASSWORD_SHA256}", hashlib.sha256(redis_password.encode()).hexdigest())
-                   .replace("{OPS_REDIS_PASSWORD_SHA256}", hashlib.sha256(admin_password.encode()).hexdigest()))
+                   .replace("{OPS_REDIS_PASSWORD_SHA256}", hashlib.sha256(admin_password.encode()).hexdigest())
+                   .replace("{BACKUP_REDIS_PASSWORD_SHA256}", hashlib.sha256(backup_password.encode()).hexdigest()))
     # A password digest, not the password; readable by the redis container user.
     os.chmod(acl, 0o644)
 
@@ -79,8 +83,9 @@ def upgrade(sdir: Path, env_path: Path) -> None:
             raise SystemExit("no GATEWAY_APPROVAL_SECRET to migrate")
         env = {"GATEWAY_APPROVAL_SECRETS": f"default:{old}", **env}
     env.setdefault("REDIS_ADMIN_PASSWORD", secrets.token_hex(24))
+    env.setdefault("REDIS_BACKUP_PASSWORD", secrets.token_hex(24))
     write_env(env_path, env)
-    write_acl(sdir, env["REDIS_PASSWORD"], env["REDIS_ADMIN_PASSWORD"])
+    write_acl(sdir, env["REDIS_PASSWORD"], env["REDIS_ADMIN_PASSWORD"], env["REDIS_BACKUP_PASSWORD"])
     print(f"upgraded {env_path} (approval keyring) and wrote {sdir / 'users.acl'}")
 
 
@@ -130,6 +135,35 @@ def oidc(sdir: Path, env_path: Path, keycloak: bool) -> None:
                                    "OIDC_CLIENT_ID in .env.production"))
 
 
+def ops(sdir: Path, env_path: Path, ask=input, ask_secret=getpass.getpass) -> None:
+    """Settings for the ops sidecar (docker-compose.ops.yml): alert address, SMTP account and its app password.
+
+    The address and account are asked interactively and the app password with getpass: nothing goes on the
+    command line, and the password is written only to secrets/ops_smtp_password (a Docker secret)."""
+    if not env_path.exists():
+        raise SystemExit(f"{env_path} does not exist; run without --ops first")
+    env = read_env(env_path)
+    to = ask("Send alerts to (e-mail address): ").strip()
+    user = ask("SMTP account (e.g. you@gmail.com): ").strip()
+    for value in (to, user):
+        if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[A-Za-z]{2,}", value):
+            raise SystemExit(f"not an e-mail address: {value!r}")
+    password = "".join(ask_secret("SMTP app password (input hidden): ").split())
+    if len(password) < 8:
+        raise SystemExit("the SMTP password looks too short")
+    env.update(OPS_ALERT_TO=to, OPS_SMTP_USER=user)
+    env.setdefault("REDIS_ADMIN_PASSWORD", secrets.token_hex(24))
+    env.setdefault("REDIS_BACKUP_PASSWORD", secrets.token_hex(24))
+    write_env(env_path, env)
+    pw_file = sdir / "ops_smtp_password"
+    pw_file.write_text(password)
+    # Docker file secrets are bind mounts: the container user (uid 10001) must be able to read it on Linux.
+    os.chmod(pw_file, 0o644)
+    write_acl(sdir, env["REDIS_PASSWORD"], env["REDIS_ADMIN_PASSWORD"], env["REDIS_BACKUP_PASSWORD"])
+    print(f"updated {env_path} (OPS_ALERT_TO, OPS_SMTP_USER, REDIS_BACKUP_PASSWORD), wrote {pw_file} and users.acl; "
+          "run deploy/azure/storage-setup.sh for the off-box store URLs")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--console-user", default="operator")
@@ -137,11 +171,15 @@ def main() -> None:
     p.add_argument("--upgrade", action="store_true", help="add the keyring and users.acl to an existing deployment")
     p.add_argument("--oidc", action="store_true", help="add the OIDC overlay secrets to an existing deployment")
     p.add_argument("--keycloak", action="store_true", help="--oidc plus the local Keycloak test realm")
+    p.add_argument("--ops", action="store_true", help="alert e-mail settings for the ops sidecar")
     args = p.parse_args()
     sdir = HERE / "secrets"
     env_path = HERE / ".env.production"
     if args.upgrade:
         upgrade(sdir, env_path)
+        return
+    if args.ops:
+        ops(sdir, env_path)
         return
     if args.oidc or args.keycloak:
         oidc(sdir, env_path, keycloak=args.keycloak)
@@ -160,12 +198,13 @@ def main() -> None:
         "GATEWAY_APPROVAL_SECRETS": f"k1:{secrets.token_urlsafe(48)}",
         "REDIS_PASSWORD": secrets.token_hex(24),
         "REDIS_ADMIN_PASSWORD": secrets.token_hex(24),        # Redis user "ops": rotation only, never the gateway
+        "REDIS_BACKUP_PASSWORD": secrets.token_hex(24),       # Redis user "backup": BGSAVE/INFO/PING (ops sidecar)
         "CONSOLE_USER": args.console_user,
         "CONSOLE_PASSWORD_HASH": caddy_hash(console_password),
         "CONSOLE_OPERATOR_KEY": plain["console-operator"],
     }
     write_env(env_path, env)
-    write_acl(sdir, env["REDIS_PASSWORD"], env["REDIS_ADMIN_PASSWORD"])
+    write_acl(sdir, env["REDIS_PASSWORD"], env["REDIS_ADMIN_PASSWORD"], env["REDIS_BACKUP_PASSWORD"])
     creds = sdir / "credentials.txt"
     creds.write_text(f"console login: {args.console_user} / {console_password}\n"
                      + "".join(f"{n} ({r}{', ' + a if a else ''}): {plain[n]}\n" for n, r, a in KEYS))
