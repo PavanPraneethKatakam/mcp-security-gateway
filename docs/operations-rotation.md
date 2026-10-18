@@ -287,3 +287,22 @@ Keep one admin API key available offline for incidents and replace it after ever
    Expected: `retired breakglass-<date>`; within 5 s the token is rejected.
 
 **Roll back:** a retired break-glass token cannot be restored, because `apikey add` mints a new random token. If a rotation went wrong, issue a fresh `breakglass-<date>` name, store it offline, and retire the broken one — the hot reload needs no restart. If an edit left `api_keys.json` unparseable, the gateway keeps the previous keys and records `config_reload_failed` in the audit log; restore `deploy/production/secrets/api_keys.json.bak` and the reload succeeds within 5 s.
+
+## 6. Ops sidecar and watcher credentials
+
+See `docs/operations.md` for what these are used for.
+
+- **SMTP app password** (alert e-mail). Create a new app password in the Google account, then run
+  `python deploy/production/make_secrets.py --ops` (asks again; nothing on the command line) and
+  `docker compose ... up -d ops`. Update the watcher with `az functionapp config appsettings set` through a
+  mode-600 `@file` (or rerun `deploy/azure/watcher-deploy.sh`). Send `--test-email`, then revoke the old app
+  password in the Google account. Rollback: until it is revoked, the old password still works.
+- **SAS tokens** (off-box store; valid 1 year). Rerun `deploy/azure/storage-setup.sh`: it issues new tokens,
+  writes the VM's into `.env.production` and the watcher's into `secrets/watcher.env`; then `up -d ops` and
+  redeploy the watcher settings. Old tokens stay valid until they expire; to revoke them early, rotate the storage
+  account key they were signed with (`az storage account keys renew`) and rerun the script.
+- **Redis `backup` user** (BGSAVE/INFO/PING only). Same dual-password procedure as §3 with
+  `ACL SETUSER backup >NEW` / `<OLD` as the `ops` admin user, update `REDIS_BACKUP_PASSWORD` in `.env.production`,
+  `python deploy/production/make_secrets.py --upgrade` (rewrites `users.acl`) and `up -d ops`.
+- **Viewer API key of the watcher** (live chain checks). Add a new key with `scripts/rotate_secret.py apikey add`,
+  set it as `WATCH_API_KEY`, retire the old key.

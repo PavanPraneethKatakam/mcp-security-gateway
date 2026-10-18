@@ -262,7 +262,11 @@ injection may have segments removed (visible through the marker).
 - `events` (one immutable row per decision), `event_annotations` (append-only facts learned later,
   merged on read) and `audit_log` (approval lifecycle, replay attempts, revalidation failures, auth and
   authz failures, resets, training) — SQLite triggers reject UPDATE/DELETE; each table is SHA-256
-  hash-chained; `GET /audit/verify` recomputes the chains. Reset drops and recreates the tables.
+  hash-chained; `GET /audit/verify` recomputes the chains. Reset drops and recreates the tables and starts a new
+  epoch.
+- **Off-box copy** (`docs/operations.md`): the ops sidecar ships every row and the chain heads (`GET /audit/heads`)
+  to create-only, time-based-immutable storage outside the VM; the outside watcher compares the live chain with it,
+  so a rewrite on the VM — even one that recomputes the whole chain — is detected and e-mailed (`audit_integrity`).
 - Metrics (`GET /metrics`): decision/tool/agent counts, total/analyzer/model-inference latency
   (mean/p50/p95/p99), `security` counters (`auth_failure`, `authz_failure`, `rate_limited[:group]`,
   `approval_*`, `approval_replay_attempt`, `fail_closed`, `model_failure`, `policy_violation`,

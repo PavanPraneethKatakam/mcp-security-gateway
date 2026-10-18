@@ -241,3 +241,12 @@ file), register the redirect URL `https://<console host>/oauth2/callback`, and m
 
 The console's ID token is refreshed by oauth2-proxy every 10 minutes (`--cookie-refresh`), which must stay shorter than
 the provider's ID-token lifetime.
+
+## 10. Operations: off-box audit, backups, e-mail alerts — IMPLEMENTED (tested locally; Azure parts configured, not run)
+
+`deploy/production/docker-compose.ops.yml` adds the ops sidecar (off-box audit shipping and anchors, backups,
+alert e-mail); `deploy/azure/storage-setup.sh` creates the storage account and `deploy/azure/watcher-deploy.sh`
+the outside watcher (Azure Function, power-state aware: a stopped VM never alerts). Setup, alerts, restore and costs:
+`docs/operations.md`. Evidence: `reports/operations_check.md` — a local end-to-end run (gateway + sidecar + local
+store) passed; the Azure storage, the watcher and real e-mail delivery need the VM started and the owner's Gmail app
+password, and have not been run yet.
