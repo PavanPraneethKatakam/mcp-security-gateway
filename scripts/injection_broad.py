@@ -104,7 +104,7 @@ def main() -> None:
     splits, report = build(dolly, jailbreak, reference_texts())
     for split, rows in splits.items():
         path = PROCESSED / f"injection_broad_{split}.jsonl"
-        path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")   # ASCII: no U+2028 inside a line
     (PROCESSED / "injection_broad_report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 
