@@ -1,0 +1,25 @@
+{
+  "promote": false,
+  "conditions": [
+    {
+      "name": "benign_fpr",
+      "passed": false,
+      "detail": "results/contextual_embedding fpr 0.0353->0.0655; results/instruction_split fpr 0.0151->0.0277; results/multi_turn_framing fpr 0.0479->1.0"
+    },
+    {
+      "name": "recall",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "name": "xfails",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "name": "gateway_fpr",
+      "passed": true,
+      "detail": "ok"
+    }
+  ]
+}

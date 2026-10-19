@@ -515,3 +515,8 @@ as they are.
 threshold 0.5 against model A. If F fails, A stays. F is the fifth candidate tried against A (B, C, D, E, F); the more
 candidates are tried, the likelier one passes by chance, and this is reported with the result. No sixth candidate
 is planned before the course presentation.
+
+**Result.** F failed the gate on benign FPR in three transforms — most clearly `multi_turn_framing`, where every
+benign text framed as a chat transcript was flagged (0.048 → 1.000). It passed the recall, xfail and gateway
+conditions: paraphrase probe 0.888, README 0.010, deepset 0.783, Gandalf 0.759, gateway benign FPR 0.000. Model A
+stays. Evidence: `reports/experiment_e.md`.
