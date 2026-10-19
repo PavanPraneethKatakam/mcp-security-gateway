@@ -491,3 +491,7 @@ threshold fixed at 0.5: benign FPR not above A's on any set or transform with be
 synthetic, deepset and Gandalf; both xfails flip; gateway benign FPR not higher. If E fails, A stays and E is reported
 as an experiment. The verdict is not revisited by retraining or threshold tuning. E is the fourth candidate tried
 against A (after B, C and D); that is reported alongside the result.
+
+**Result.** E failed the gate (benign FPR on the synthetic set and its transforms, 0.020 → 0.028; paraphrase probe
+0.090 < 0.85); model A stays. It removed the role-play, PromptBench and HarmBench-indirect false positives and kept
+the deepset gain (0.617 → 0.783). Evidence: `reports/experiment_e.md`.
