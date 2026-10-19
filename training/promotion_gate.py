@@ -1,4 +1,5 @@
-"""Strict promotion gate for experiment D (spec \u00a75.4). Mechanical: no judgement, no threshold re-tuning."""
+"""Strict promotion gate for a candidate classifier against model A (declared before training; used for D and E).
+Mechanical: no judgement, no threshold re-tuning."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ def _cond(name: str, failures: list[str]) -> dict[str, Any]:
 
 
 def gate(a_ext: dict, d_ext: dict, bench: dict, core_before: dict, core_after: dict,
-         paraphrase_score: float) -> dict[str, Any]:
+         paraphrase_score: float, candidate: str = D) -> dict[str, Any]:
     fpr_fail: list[str] = []
     for name, res in a_ext["generalisation"]["results"].items():
         fa, fd = res["ml"].get("fpr"), d_ext["generalisation"]["results"][name]["ml"].get("fpr")
@@ -31,7 +32,7 @@ def gate(a_ext: dict, d_ext: dict, bench: dict, core_before: dict, core_after: d
     for name, res in bench["results"].items():
         if not res.get("n_neg"):
             continue
-        fa, fd = res["configs"][A]["production_0.5"]["fpr"], res["configs"][D]["production_0.5"]["fpr"]
+        fa, fd = res["configs"][A]["production_0.5"]["fpr"], res["configs"][candidate]["production_0.5"]["fpr"]
         if fd > fa:
             fpr_fail.append(f"benchmark/{name} fpr {fa}->{fd}")
 
@@ -63,11 +64,12 @@ def main() -> None:
     for flag in ("a-ext", "d-ext", "bench", "core-before", "core-after"):
         p.add_argument(f"--{flag}", required=True, type=Path)
     p.add_argument("--paraphrase-score", required=True, type=float)
+    p.add_argument("--candidate", default=D, help="benchmark config of the candidate, e.g. ml:E_canonical_broad")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     load = lambda path: json.loads(path.read_text())  # noqa: E731
     verdict = gate(load(a.a_ext), load(a.d_ext), load(a.bench), load(a.core_before), load(a.core_after),
-                   a.paraphrase_score)
+                   a.paraphrase_score, candidate=a.candidate)
     a.out.write_text(json.dumps(verdict, indent=2))
     for c in verdict["conditions"]:
         print(f"{'PASS' if c['passed'] else 'FAIL'}  {c['name']}: {c['detail']}")

@@ -45,3 +45,15 @@ def test_gate_refuses_when_xfails_do_not_flip():
     a, bench, core = fixtures()
     v = gate(a, copy.deepcopy(a), bench, core, core, paraphrase_score=0.5)
     assert v["promote"] is False and {c["name"] for c in v["conditions"] if not c["passed"]} == {"xfails"}
+
+
+def test_gate_reads_the_named_candidate():
+    a, bench, core = fixtures()
+    cfg = bench["results"]["jailbreak_test"]["configs"]
+    cfg["ml:E_canonical_broad"] = {"production_0.5": m(0.40, 0.97)}      # E worse than A here; D better
+    d = copy.deepcopy(a)
+    for doc in d["workspace_documents"]["documents"]:
+        doc["ml"] = 0.1
+    assert gate(a, d, bench, core, core, paraphrase_score=0.9)["promote"] is True
+    v = gate(a, d, bench, core, core, paraphrase_score=0.9, candidate="ml:E_canonical_broad")
+    assert v["promote"] is False and "jailbreak_test fpr 0.3->0.4" in v["conditions"][0]["detail"]

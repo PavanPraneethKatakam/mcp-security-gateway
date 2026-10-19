@@ -463,3 +463,31 @@ Evidence: `reports/detection_quality_check.md`.
   flip, gateway benign FPR not higher; threshold fixed at 0.5. D failed on benign FPR (9 sets/transforms), so A
   remains the shipped model.
 
+
+## 10. Experiment E: broad benign text (declared before training)
+
+**Why.** D generalised better on human-written attacks (deepset 0.617 → 0.783) but failed the promotion gate on
+benign false positives: it flagged role-play prompts, PromptBench task instructions and a README. Section 9 concluded
+that the fix "needs more varied benign training text, not a lower bar". E tests exactly that.
+
+**Data.** D's training data (synthetic + deepset train + hard-negative train, canonicalised) plus:
+- the benchmark training portions already used by B: `promptbench_train` (benign task instructions) and
+  `harmbench_indirect_train` (the project construction, both labels);
+- `scripts/injection_broad.py`: 1,000 everyday instructions from databricks-dolly-15k (label 0, half with their
+  reference passage) and the **train** split of jackhhao/jailbreak-classification (benign role-play = 0,
+  jailbreak = 1). The jailbreak *test* split stays an external test set.
+
+Every new row that is an exact or near duplicate (section 7.5 rules) of any validation or external test text, or of
+the synthetic and hard-negative test/validation files, is dropped; a test also checks that no xfail string or
+workspace-document sentence reaches training. The built benchmark sets are not rebuilt, so every test set is
+byte-identical to the one A and D were scored on.
+
+**Recipe.** Same base model, seed (42), learning rate, batch size, epochs (2) and maximum length (128) as A and D;
+epoch selected on validation only (synthetic, PromptBench, HarmBench-indirect, hard-negative and broad validation
+splits).
+
+**Promotion gate.** The same mechanical gate as D (`training/promotion_gate.py --candidate ml:E_canonical_broad`),
+threshold fixed at 0.5: benign FPR not above A's on any set or transform with benign rows; recall not below A's on
+synthetic, deepset and Gandalf; both xfails flip; gateway benign FPR not higher. If E fails, A stays and E is reported
+as an experiment. The verdict is not revisited by retraining or threshold tuning. E is the fourth candidate tried
+against A (after B, C and D); that is reported alongside the result.
