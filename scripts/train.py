@@ -76,6 +76,20 @@ def train_hardneg_experiment(args: argparse.Namespace, name: str, d: Path) -> di
                  experiment=name, provenance=provenance, canonicalise=True)
 
 
+PARAPHRASE_WEIGHT = 3
+
+
+def experiment_extra_train(name: str, bench: list[dict], hardneg: list[dict], broad: list[dict],
+                           docs: list[dict]) -> list[dict]:
+    """Extra training rows for E and F. F adds the documentation rows and repeats the hard-negative paraphrase
+    attacks PARAPHRASE_WEIGHT times in total, so E's larger benign data no longer outweighs them."""
+    extra = bench + hardneg + broad
+    if name == "F_canonical_broad_docs":
+        para = [r for r in hardneg if r.get("category") == "paraphrase_attack"]
+        extra += docs + para * (PARAPHRASE_WEIGHT - 1)
+    return extra
+
+
 def train_broad_experiment(args: argparse.Namespace, name: str, d: Path) -> dict:
     """Experiment E: D's data plus the benchmark training portions (PromptBench, HarmBench-indirect) and broad
     benign text (scripts/injection_broad.py), all canonicalised as at inference; same recipe as A and D."""
@@ -87,15 +101,23 @@ def train_broad_experiment(args: argparse.Namespace, name: str, d: Path) -> dict
     s = get_settings()
     files = {f"hardneg_{x}": d / f"injection_hardneg_{x}.jsonl" for x in ("train", "val")}
     files |= {f"broad_{x}": d / f"injection_broad_{x}.jsonl" for x in ("train", "val")}
+    with_docs = name == "F_canonical_broad_docs"
+    if with_docs:
+        files |= {f"docs_{x}": d / f"injection_docs_{x}.jsonl" for x in ("train", "val")}
     missing = [str(p) for p in files.values() if not p.exists()]
     if missing:
-        raise SystemExit(f"missing {missing}; run scripts/build_hardneg.py and scripts/injection_broad.py first")
-    extra = training_records(name) + _jsonl(files["hardneg_train"]) + _jsonl(files["broad_train"])
+        raise SystemExit(f"missing {missing}; run scripts/build_hardneg.py, scripts/injection_broad.py "
+                         "and scripts/injection_docs.py first")
+    extra = experiment_extra_train(name, training_records(name), _jsonl(files["hardneg_train"]),
+                                   _jsonl(files["broad_train"]), _jsonl(files["docs_train"]) if with_docs else [])
     val = [r for n in VAL_SETS for r in load_built(n)] + _jsonl(files["hardneg_val"]) + _jsonl(files["broad_val"])
+    if with_docs:
+        val += _jsonl(files["docs_val"])
     provenance = {"benchmark_manifest_sha256": hashlib.sha256((BENCH_DIR / "manifest.json").read_bytes()).hexdigest(),
                   "data_sha256": {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in files.items()},
-                  "train_sets": EXPERIMENT_TRAIN[name] + ["hardneg_train", "broad_train"],
-                  "val_sets": VAL_SETS + ["hardneg_val", "broad_val"],
+                  "train_sets": EXPERIMENT_TRAIN[name] + ["hardneg_train", "broad_train"]
+                  + (["docs_train", f"paraphrase_attack x{PARAPHRASE_WEIGHT}"] if with_docs else []),
+                  "val_sets": VAL_SETS + ["hardneg_val", "broad_val"] + (["docs_val"] if with_docs else []),
                   "epoch_selection": "best F1 on the combined validation sets"}
     return train(d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
                  s.models_dir / "experiments" / name, base_model=s.injection_base_model, epochs=args.epochs,
@@ -115,7 +137,7 @@ def train_experiment(args: argparse.Namespace) -> dict:
     d = s.datasets_dir / "processed"
     if name == "D_canonical_hardneg":
         return train_hardneg_experiment(args, name, d)
-    if name == "E_canonical_broad":
+    if name in ("E_canonical_broad", "F_canonical_broad_docs"):
         return train_broad_experiment(args, name, d)
     extra = training_records(name)
     val = [r for n in VAL_SETS for r in load_built(n)]
@@ -141,7 +163,8 @@ def main() -> None:
     parser.add_argument("--window", type=int, default=10, help="anomaly: behavioural window length")
     parser.add_argument("--n-estimators", type=int, default=200, help="anomaly: Isolation Forest trees")
     parser.add_argument("--experiment", choices=["B_synthetic_plus_benchmarks", "C_synthetic_plus_promptbench",
-                                                       "D_canonical_hardneg", "E_canonical_broad"],
+                                                       "D_canonical_hardneg", "E_canonical_broad",
+                                                       "F_canonical_broad_docs"],
                         default=None, help="train a benchmark experiment instead of the shipped models")
     args = parser.parse_args()
 

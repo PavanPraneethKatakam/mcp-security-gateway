@@ -611,6 +611,8 @@ EXPERIMENT_TRAIN = {
     "D_canonical_hardneg": ["synthetic_train", "deepset_train"],
     # D's data plus the benchmark training portions and broad benign text (scripts/injection_broad.py).
     "E_canonical_broad": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # E's data plus benign project documentation (scripts/injection_docs.py) and paraphrase attacks weighted x3.
+    "F_canonical_broad_docs": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",

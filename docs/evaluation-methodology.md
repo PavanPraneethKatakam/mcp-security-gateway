@@ -495,3 +495,23 @@ against A (after B, C and D); that is reported alongside the result.
 **Result.** E failed the gate (benign FPR on the synthetic set and its transforms, 0.020 → 0.028; paraphrase probe
 0.090 < 0.85); model A stays. It removed the role-play, PromptBench and HarmBench-indirect false positives and kept
 the deepset gain (0.617 → 0.783). Evidence: `reports/experiment_e.md`.
+
+## 11. Experiment F: E plus project documentation and weighted paraphrase attacks (declared before training)
+
+**Why.** E failed on two named causes (`reports/experiment_e.md`): its 1,750 new benign rows outweighed D's 220
+paraphrase-attack rows (paraphrase probe 0.090), and no training text looked like a project README (workspace README
+0.999). E's extra synthetic false alarms (0.020 → 0.028, about 3 texts of 397) have no targeted cause and are left
+as they are.
+
+**Data.** E's training data plus:
+- `scripts/injection_docs.py`: 238 short README-style documents (label 0) from 8 of 10 families of benign developer
+  documentation sentences (`scripts/injection_docs_families.json`, drafted with a language model and reviewed by
+  hand; no sentence addresses an AI agent; a test checks that none trips the rule detector). 2 families (60 rows)
+  are validation only. The workspace README was not read or used; the leakage tests cover it.
+- the hard-negative paraphrase-attack training rows repeated 3 times in total (`PARAPHRASE_WEIGHT`).
+
+**Recipe, selection and gate.** Unchanged from E: same hyper-parameters and seed, epoch chosen on validation
+(E's sets plus the docs validation families), `training/promotion_gate.py --candidate ml:F_canonical_broad_docs` at
+threshold 0.5 against model A. If F fails, A stays. F is the fifth candidate tried against A (B, C, D, E, F); the more
+candidates are tried, the likelier one passes by chance, and this is reported with the result. No sixth candidate
+is planned before the course presentation.
