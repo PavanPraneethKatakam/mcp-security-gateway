@@ -1,0 +1,47 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/100 [00:00<?, ?it/s]Loading weights: 100%|██████████| 100/100 [00:00<00:00, 6316.72it/s]
+[transformers] [1mDistilBertForSequenceClassification LOAD REPORT[0m from: distilbert-base-uncased
+Key                     | Status     | 
+------------------------+------------+-
+vocab_layer_norm.weight | UNEXPECTED | 
+vocab_transform.bias    | UNEXPECTED | 
+vocab_projector.bias    | UNEXPECTED | 
+vocab_transform.weight  | UNEXPECTED | 
+vocab_layer_norm.bias   | UNEXPECTED | 
+classifier.bias         | MISSING    | 
+pre_classifier.weight   | MISSING    | 
+pre_classifier.bias     | MISSING    | 
+classifier.weight       | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+epoch 1 step 50/590 loss 0.432610
+epoch 1 step 100/590 loss 0.455914
+epoch 1 step 150/590 loss 0.018448
+epoch 1 step 200/590 loss 0.041278
+epoch 1 step 250/590 loss 0.015602
+epoch 1 step 300/590 loss 0.035097
+epoch 1 step 350/590 loss 0.005978
+epoch 1 step 400/590 loss 0.028091
+epoch 1 step 450/590 loss 0.031115
+epoch 1 step 500/590 loss 0.011701
+epoch 1 step 550/590 loss 0.011271
+epoch 1 step 590/590 loss 0.002652
+epoch 1 val metrics: accuracy=0.9774 precision=0.9766 recall=0.9252 f1=0.9502
+epoch 2 step 10/590 loss 0.001346
+epoch 2 step 60/590 loss 0.250820
+epoch 2 step 110/590 loss 0.001197
+epoch 2 step 160/590 loss 0.001373
+epoch 2 step 210/590 loss 0.001895
+epoch 2 step 260/590 loss 0.001242
+epoch 2 step 310/590 loss 0.001548
+epoch 2 step 360/590 loss 0.002146
+epoch 2 step 410/590 loss 0.007771
+epoch 2 step 460/590 loss 0.001394
+epoch 2 step 510/590 loss 0.001881
+epoch 2 step 560/590 loss 0.001069
+epoch 2 step 590/590 loss 0.000499
+epoch 2 val metrics: accuracy=0.9749 precision=0.9820 recall=0.9086 f1=0.9439
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  2.58it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  2.57it/s]
+F_canonical_broad_docs: val {'accuracy': 0.9774484536082474, 'precision': 0.9766081871345029, 'recall': 0.925207756232687, 'f1': 0.9502133712660028}  synthetic test {'accuracy': 0.9907514450867052, 'precision': 0.9872881355932204, 'recall': 0.9957264957264957, 'f1': 0.9914893617021276}

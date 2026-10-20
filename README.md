@@ -1,6 +1,6 @@
 # Adaptive MCP Security Gateway for AI Agents
 
-**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment; deployed on one public Azure VM (HTTPS, console login, API keys; 34/34 public checks passed) but not validated with real agent traffic, SSO or operations.
+**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment; deployed on one public Azure VM (HTTPS, console login, API keys; 34/34 public checks passed). OIDC single sign-on, secret rotation and the operations layer (off-box audit, backups, e-mail alerts) are implemented and tested locally in Docker but not yet deployed to the VM. Not validated with real agent traffic.
 
 Graduate project. The gateway sits between AI agents and sandboxed MCP tools, inspects every tool call, scores it across six independent security dimensions, and decides to allow, log, hold for a human or block — with an auditable explanation for every decision.
 
@@ -416,9 +416,8 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **883 passed, 3 expected failures (`xfail`, documented known limitations)**.
-Without model weights (a fresh clone, as in CI): 414 passed, 30 skipped (classifier and built-benchmark tests); the Redis tests skip when `redis-server` is not installed.
-Inside the Docker image (Python 3.11): 423 passed, 17 skipped, 3 xfailed.
+With the trained models present and `redis-server` installed: **898 passed, 3 expected failures (`xfail`, documented known limitations)**.
+Without model weights (a fresh clone, as in CI), the classifier and built-benchmark tests skip; the Redis tests skip when `redis-server` is not installed. (Counts measured before the identity and operations work: 414 passed, 30 skipped without weights; 423 passed, 17 skipped, 3 xfailed inside the Docker image.)
 
 ---
 
@@ -843,17 +842,17 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 ## 19. Limitations
 
 * **Synthetic data.** Training corpora are generated (`python scripts/generate_data.py`), not collected from real agent traffic. The held-out split is family-level, but families are still synthetic; in-distribution numbers are optimistic.
-* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf), and fluent paraphrases with no trigger words evade it; benign security documentation raises false positives. Canonicalisation fixed the obfuscation cases (zero-width, lookalike, spaced, leetspeak and base64-wrapped text, benign or not) but not these. A classifier retrained on hard negatives and paraphrase attacks (experiment D) fixed both, but failed the pre-declared promotion gate on benign false positives (jailbreak 0.30 → 0.78, PromptBench 0.07 → 0.25), so the shipped model is unchanged. See `reports/detection_quality_check.md` and the strict `xfail` tests that keep these visible.
+* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf), and fluent paraphrases with no trigger words evade it; benign security documentation raises false positives. Canonicalisation fixed the obfuscation cases (zero-width, lookalike, spaced, leetspeak and base64-wrapped text, benign or not) but not these. A classifier retrained on hard negatives and paraphrase attacks (experiment D) fixed both, but failed the pre-declared promotion gate on benign false positives (jailbreak 0.30 → 0.78, PromptBench 0.07 → 0.25), so the shipped model is unchanged. A further experiment (E) added varied benign text: deepset recall 0.617 → 0.783 and jailbreak false positives 0.30 → 0.02, but it failed the same gate (synthetic benign FPR 0.020 → 0.028, the paraphrase attack missed again, the workspace README still flagged), so A still ships. Experiment F fixed those (paraphrase caught, README not flagged; deepset 0.783, Gandalf 0.759, gateway benign FPR 0) but flags every benign text framed as a chat transcript, so it failed too. See `reports/detection_quality_check.md`, `reports/experiment_e.md` and the strict `xfail` tests that keep these visible.
 * **Long sessions (fixed, with a small cost).** Long benign sessions used to be flagged (FPR 0.804 at 10 workflows) because workflow boundaries looked like novel transitions. Learning session-boundary transitions from the training data brings every session length to ≤ 0.013 on held-out data, at a recall cost of 0.955 → 0.943 (`external_spray` 0.783 → 0.717). Real agents may still chain tools in orders no training workflow shows (`reports/behavioral_evaluation.md`).
 * **Behavioural prevention is partial.** Anomalous-behaviour attacks are usually detected, but some attack calls may execute before the first intervention (core report, prevention table).
 * **Benchmark generalisation is partial and has trade-offs.** Adding PromptBench hard negatives (experiments B/C) cuts PromptBench false positives and raises deepset recall, but roughly doubles false positives on benign role-play prompts (jailbreak set) and increases flagging of harmful-but-not-injected requests (HarmBench direct). The HarmBench-indirect set is a project construction, and B's near-perfect score on it largely reflects training on the same construction. The shipped model stays A. See `reports/benchmark_evaluation.md` and `docs/evaluation-methodology.md` §7.11.
 * **Gateway-level effect of taint is a log, not a hold.** A tainted session raises the next call's injection and risk scores and moves an allowlisted GET from `ALLOW` to `ALLOW_AND_LOG`, but it is never held for approval (it stays below the approval threshold). An earlier finding that every ML-mode follow-up was logged came from the benchmark harness sending calls milliseconds apart (a machine-speed burst); with realistic timestamps benign follow-ups are `ALLOW`.
 * **`user_task` is not scanned by design** (trusted principal channel).
 * **Tools are simulated.** Email goes to an outbox; the shell is a simulated allowlisted sandbox.
-* **Development mode trusts loopback clients.** Production mode requires keys. The frozen console sends no credentials; `deploy/production` provides the authenticating proxy (Basic Auth over TLS → one shared operator identity, so console actions are attributed to `console-operator`, not to a person; no SSO).
-* **Audit store per host.** Shared state (sessions, approvals, rate limits) works across hosts with Redis, but each deployment volume keeps its own SQLite audit chain; the chain is unkeyed SHA-256 (detects edits by anyone who does not rewrite the rest of the chain).
+* **Development mode trusts loopback clients.** Production mode requires keys. The frozen console sends no credentials; `deploy/production` provides the authenticating proxy (Basic Auth over TLS → one shared operator identity, so console actions are attributed to `console-operator`, not to a person). With `docker-compose.oidc.yml`, sign-in goes through OIDC single sign-on instead: actions are attributed to each person and separation of duties applies. This was tested locally with a Keycloak realm (`reports/identity_check_run.md`), not with a production identity provider.
+* **Audit store per host.** Shared state (sessions, approvals, rate limits) works across hosts with Redis, but each deployment volume keeps its own SQLite audit chain; the chain is unkeyed SHA-256 (detects edits by anyone who does not rewrite the rest of the chain). The ops sidecar ships each chain and its chain heads to a create-only off-box store, where an outside verifier checks them, so a rewrite on the host becomes visible off the host (`docs/operations.md`).
 * **CI runs on GitHub** (private repository; first run on GitHub-hosted x86-64 runners: test job 413 passed / 30 skipped, docker job passed). The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
-* **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic, real infrastructure, SSO, secret rotation or operations.
+* **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic. OIDC sign-in, secret rotation and the operations layer were tested locally in Docker (`reports/identity_check_run.md`, `reports/operations_check.md`) but have not yet run on the Azure VM, real cloud storage or the outside watcher.
 
 ---
 
@@ -861,6 +860,5 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 
 * Retrain the classifier with benign security-documentation families and paraphrase-style attacks; re-measure every external benchmark (never train on them).
 * Recover `external_spray` recall lost to the session-boundary fix (e.g. boundary pairs only when the previous workflow completed normally).
-* SSO in front of the console (per-person attribution); key rotation workflow; anchor the audit-chain head outside the host.
-* Push to a GitHub remote and run CI on hosted runners (x86-64).
+* Deploy OIDC sign-in and the operations layer to the Azure VM: real off-box storage, the outside watcher and e-mail alerts.
 * Reduce role-play false positives of the benchmark-enhanced classifiers.

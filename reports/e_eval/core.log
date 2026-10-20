@@ -1,0 +1,43 @@
+[eval] gateway rules: 4944 calls in 19.0s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 20436.06it/s]
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+{"ts": "2026-10-19T02:30:34.511Z", "level": "WARNING", "logger": "huggingface_hub.utils._http", "message": "Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads."}
+[eval] gateway ml: 4944 calls in 39.2s
+[eval] wrote reports/e_eval/core_E_canon/evaluation.json, evaluation.csv, evaluation.md and 5 figures
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 20403.56it/s]
+[ext] generalisation in 51.3s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 16863.48it/s]
+[ext] adversarial in 335.8s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 15997.05it/s]
+Trained anomaly model with 8000 sequences and 71776 windows in 2.38s; saved to /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/anomaly-sweep-0l1sgol9/if_w5.joblib
+Trained anomaly model with 8000 sequences and 71776 windows in 3.11s; saved to /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/anomaly-sweep-0l1sgol9/if_w20.joblib
+[ext] anomaly in 25.0s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6621.65it/s]
+[ext] long sessions in 93.0s
+[ext] wrote reports/e_eval/core_E_canon/evaluation_extended.json, evaluation_extended.md and 5 figures
+[bench] scored rules
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 20593.32it/s]
+[bench] scored ml:A_synthetic_baseline
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6536.02it/s]
+[bench] scored ml:B_synthetic_plus_benchmarks
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 7302.50it/s]
+[bench] scored ml:C_synthetic_plus_promptbench
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6893.84it/s]
+[bench] scored ml:D_canonical_hardneg
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6323.68it/s]
+[bench] scored ml:E_canonical_broad
+Traceback (most recent call last):
+  File "/Users/praneethkatakam/Projects/mcp-security-gateway/scripts/evaluate.py", line 45, in <module>
+    bench_main(passthrough)
+    ~~~~~~~~~~^^^^^^^^^^^^^
+  File "/Users/praneethkatakam/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 741, in main
+    rep = run(Path(args.out), args.limit, args.gateway_per_set, args.skip_gateway)
+  File "/Users/praneethkatakam/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 430, in run
+    "models": {e: _model_meta(e) for e in EXPERIMENTS},
+                  ~~~~~~~~~~~^^^
+  File "/Users/praneethkatakam/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 451, in _model_meta
+    return {"path": str(model_dir(experiment).relative_to(ROOT)), "train_sets": EXPERIMENT_TRAIN[experiment]} | {
+                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py", line 490, in relative_to
+    raise ValueError(f"{str(self)!r} is not in the subpath of {str(other)!r}")
+ValueError: 'app/models/experiments/E_canonical_broad' is not in the subpath of '/Users/praneethkatakam/Projects/mcp-security-gateway'
