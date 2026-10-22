@@ -25,7 +25,7 @@ PROCESSED = ROOT / "datasets" / "processed"
 THRESHOLD = 0.5
 BUILT_VAL = ("promptbench_val", "harmbench_indirect_val")
 # The gate checks recall on synthetic, deepset and Gandalf test sets; synthetic validation is the one we have.
-RECALL_SETS = ("injection_val",)
+RECALL_SETS = ("injection_val", "injection_hardneg_val")   # hardneg_val attacks are paraphrase attacks
 LOCAL_VAL = ("injection_val", "injection_hardneg_val", "injection_broad_val", "injection_docs_val",
              "injection_framing_val")
 

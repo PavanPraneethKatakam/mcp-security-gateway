@@ -87,9 +87,17 @@ def model_dir(experiment: str) -> Path:
     return s.injection_model_path if experiment == "A_synthetic_baseline" else s.models_dir / "experiments" / experiment
 
 
+def _has_weights(d: Path) -> bool:
+    if any((d / f).exists() for f in ("model.safetensors", "pytorch_model.bin")):
+        return True
+    meta = d / "metadata.json"           # an ensemble dir: no weights of its own, every member must have them
+    members = json.loads(meta.read_text()).get("ensemble") if meta.exists() else None
+    return bool(members) and all(_has_weights((d / m).resolve()) for m in members)
+
+
 def require_models() -> None:
     for e in EXPERIMENTS:
-        if not any((model_dir(e) / f).exists() for f in ("model.safetensors", "pytorch_model.bin")):
+        if not _has_weights(model_dir(e)):
             cmd = ("python scripts/train.py --model injection" if e == "A_synthetic_baseline"
                    else f"python scripts/train.py --experiment {e}")
             raise BenchmarkMissingError(f"model:{e}", f"{model_dir(e)} has no trained model. Train it with: {cmd}")

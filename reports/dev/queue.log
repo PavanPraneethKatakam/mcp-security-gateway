@@ -1,0 +1,19 @@
+== G 00:48
+DEV FAIL fpr_fail: ['u/double_encoding fpr 0.1408->0.165', 'u/alt_leetspeak fpr 0.1456->0.3786'] recall_fail: [] sum_fpr_delta: -1.0406 sum_recall_delta: 0.3191
+== ens_A_F 00:51
+DEV FAIL fpr_fail: ['t/contextual_embedding fpr 0.0194->0.0243', 't/multi_turn_framing fpr 0.0243->0.5631'] recall_fail: [] sum_fpr_delta: -0.7548 sum_recall_delta: 0.1636
+== ens_A_G 00:56
+DEV FAIL fpr_fail: ['u/double_encoding fpr 0.1408->0.1505', 'u/alt_leetspeak fpr 0.1456->0.1893'] recall_fail: [] sum_fpr_delta: -1.1935 sum_recall_delta: 0.4029
+-- train len256 01:01
+-- len256 STOPPED 01:2x (memory thrashing on 8 GB; 100/1262 steps in 20 min)
+-- train lr2e5_e3 01:22
+G_canonical_broad_docs_framing: val {'accuracy': 0.9858490566037735, 'precision': 0.9833333333333333, 'recall': 0.9604651162790697, 'f1': 0.971764705882353}  synthetic test {'accuracy': 0.990751445086
+== lr2e5_e3 03:18
+DEV FAIL fpr_fail: ['t/instruction_split fpr 0.0194->0.0243', 'u/alt_leetspeak fpr 0.1456->0.1505'] recall_fail: [] sum_fpr_delta: -1.3812 sum_recall_delta: 0.3068
+== ens_A_lr2e5_e3 03:21
+DEV PASS fpr_fail: [] recall_fail: [] sum_fpr_delta: -1.1793 sum_recall_delta: 0.313
+-- train seed7 03:26
+-- queue2 PAUSED 03:26 after ens_A_lr2e5_e3 DEV PASS; running real gate
+DEV PASS fpr_fail: [] recall_fail: [] sum_fpr_delta: -1.1857 sum_recall_delta: 0.313
+-- queue3 04:22: dev check now also requires hardneg_val (paraphrase) recall >= A
+== G_recheck 04:22

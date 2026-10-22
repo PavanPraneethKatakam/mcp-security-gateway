@@ -568,3 +568,9 @@ gateway's own scoring path (summed FPR change across validation sets and transfo
 with the paraphrase probe and workspace documents as before. If H fails, A stays. H is the seventh candidate
 declared against A (B–H) and the first sent to the gate after validation screening of seven variants; both facts
 are reported with the result. A pass is read with that in mind.
+
+**Result.** H failed the gate on benign FPR (instruction split 0.015 → 0.025), recall (deepset 0.617 → 0.583) and the
+paraphrase probe (0.176 < 0.85); it passed the gateway condition (benign FPR 0.030 → 0.012). Model A stays. A 50/50
+average with A cannot reach 0.85 on the paraphrase probe (A scores 0.254, rules 0), which should have been seen
+before H was declared. The screening now also requires paraphrase-attack validation recall ≥ A. Evidence:
+`reports/experiment_g_h.md`.
