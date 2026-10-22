@@ -133,10 +133,12 @@ def train_broad_experiment(args: argparse.Namespace, name: str, d: Path) -> dict
                   "val_sets": VAL_SETS + ["hardneg_val", "broad_val"] + (["docs_val"] if with_docs else [])
                   + (["framing_val"] if with_framing else []),
                   "epoch_selection": "best F1 on the combined validation sets"}
+    out = name + (f"__{args.variant}" if getattr(args, "variant", None) else "")
     return train(d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
-                 s.models_dir / "experiments" / name, base_model=s.injection_base_model, epochs=args.epochs,
-                 max_length=args.max_length, seed=args.seed, max_train=args.max_train,
-                 extra_train_records=extra, val_records_override=val, experiment=name, provenance=provenance,
+                 s.models_dir / "experiments" / out, base_model=s.injection_base_model, epochs=args.epochs,
+                 max_length=args.max_length, seed=args.seed, max_train=args.max_train, lr=args.lr,
+                 batch_size=args.batch_size,
+                 extra_train_records=extra, val_records_override=val, experiment=out, provenance=provenance,
                  canonicalise=True)
 
 
@@ -171,6 +173,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--epochs", type=int, default=2, help="injection: fine-tuning epochs")
     parser.add_argument("--max-length", type=int, default=128, help="injection: max tokens per text (the shipped model used 128)")
+    parser.add_argument("--lr", type=float, default=5e-5, help="injection: learning rate (shipped recipe 5e-5)")
+    parser.add_argument("--batch-size", type=int, default=16, help="injection: batch size (shipped recipe 16)")
+    parser.add_argument("--variant", default=None,
+                        help="experiment: recipe variant name; output goes to experiments/<name>__<variant>")
     parser.add_argument("--max-train", type=int, default=None, help="injection: cap training texts (quick runs)")
     parser.add_argument("--no-download", dest="download", action="store_false",
                         help="injection: do not fetch the public deepset/prompt-injections dataset")

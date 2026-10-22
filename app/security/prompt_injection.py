@@ -208,6 +208,7 @@ class MLInjectionClassifier:
         self._available = False
         self._load_error: str | None = None
         self._metadata: dict[str, Any] = {}
+        self._members: list[MLInjectionClassifier] = []
         self._loaded = False
 
     def load(self) -> bool:
@@ -219,6 +220,8 @@ class MLInjectionClassifier:
 
             config_path = self.model_dir / "config.json"
             metadata_path = self.model_dir / "metadata.json"
+            if metadata_path.is_file() and not config_path.is_file():
+                return self._load_ensemble(metadata_path)
             if not config_path.is_file() or not metadata_path.is_file():
                 self._load_error = "model_dir missing config.json or metadata.json"
                 logger.warning("Prompt injection model unavailable: %s", self._load_error)
@@ -252,6 +255,26 @@ class MLInjectionClassifier:
                 )
                 return False
 
+    def _load_ensemble(self, metadata_path: Path) -> bool:
+        """A model dir whose metadata.json lists ``ensemble`` member dirs (relative to it) and no weights: the
+        probability is the mean of the members' probabilities. Every member must load, or ML is unavailable."""
+        try:
+            self._metadata = json.loads(metadata_path.read_text())
+            members = self._metadata["ensemble"]
+            if not isinstance(members, list) or len(members) < 2:
+                raise ValueError("ensemble needs at least two member dirs")
+            self._members = [MLInjectionClassifier((self.model_dir / m).resolve()) for m in members]
+            failed = [str(m.model_dir) for m in self._members if not m.load()]
+            if failed:
+                raise RuntimeError(f"ensemble members failed to load: {failed}")
+            self._available, self._load_error = True, None
+            return True
+        except Exception as exc:
+            self._available, self._members = False, []
+            self._load_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("Failed to load prompt injection ensemble from %s: %s", self.model_dir, self._load_error)
+            return False
+
     @property
     def available(self) -> bool:
         return self._available
@@ -278,6 +301,9 @@ class MLInjectionClassifier:
             raise RuntimeError(f"Model not available: {self._load_error}")
         if not texts:
             return []
+        if self._members:
+            per = [m.predict_proba(texts) for m in self._members]
+            return [sum(ps) / len(ps) for ps in zip(*per)]
 
         import torch
 

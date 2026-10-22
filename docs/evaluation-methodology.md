@@ -542,3 +542,29 @@ candidates are tried, the likelier one passes by chance, and this is reported wi
 now: the gate's transforms are framings, and G trains on framings of the same kind (not the same text or templates),
 so a pass on those transforms shows robustness to framing in general less strongly than a pass by a model never
 shown framings.
+
+## 13. Validation screening and candidate H: model A averaged with G retrained at a lower learning rate (declared before the gate run)
+
+**What happened to G.** G was trained as declared in §12 but was not sent to the gate. Before any test-set run, a new
+validation-only check (`training/dev_check.py`) compared it with model A: every validation set, and every
+adversarial and unseen transform applied to the synthetic *validation* set, with the gate's rules (benign FPR not
+above A anywhere; synthetic recall not below A). The check reproduces F's known failure (multi-turn framing FPR
+0.024 → 1.000 on validation), so it is a usable stand-in. G fixed that (→ 0.019) but failed on two unseen
+obfuscations (alt-leetspeak 0.146 → 0.379, double encoding 0.141 → 0.165). Those transforms stay out of training.
+
+**Variants screened on validation only** (all G's data; records in `reports/dev/`): G alone (fail); mean of A and F
+(fail: framing 0.563); mean of A and G (fail: alt-leetspeak 0.189, double encoding 0.151); G at max length 256
+(stopped: memory thrashing on the 8 GB machine); G at learning rate 2e-5 for 3 epochs, best epoch 1 (fail by one
+text each: instruction split 0.019 → 0.024, alt-leetspeak 0.146 → 0.150); **mean of A and that model (pass)**. Seed
+and DeBERTa-v3-small variants were queued and not yet run when H passed.
+
+**Candidate H.** `app/models/experiments/H_ensemble_A_Glr/metadata.json`: the classifier probability for each segment
+is the mean of model A's and the lr 2e-5 G model's probabilities (`MLInjectionClassifier` ensemble support); rules,
+canonicalisation, segmenting and threshold are unchanged. It passes the validation check when run through the
+gateway's own scoring path (summed FPR change across validation sets and transforms −1.19, summed recall change
++0.31). Cost: two classifiers per segment, so ML inference time roughly doubles.
+
+**Gate.** Unchanged: `training/promotion_gate.py --candidate ml:H_ensemble_A_Glr` at threshold 0.5 against model A,
+with the paraphrase probe and workspace documents as before. If H fails, A stays. H is the seventh candidate
+declared against A (B–H) and the first sent to the gate after validation screening of seven variants; both facts
+are reported with the result. A pass is read with that in mind.

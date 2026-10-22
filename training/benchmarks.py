@@ -616,6 +616,8 @@ EXPERIMENT_TRAIN = {
     # F's data plus framed copies of synthetic training rows, both labels (scripts/injection_framing.py).
     "G_canonical_broad_docs_framing": ["synthetic_train", "deepset_train", "promptbench_train",
                                        "harmbench_indirect_train"],
+    # Ensemble: model A averaged with G retrained at lr 2e-5 (app/models/experiments/H_ensemble_A_Glr/metadata.json).
+    "H_ensemble_A_Glr": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",
