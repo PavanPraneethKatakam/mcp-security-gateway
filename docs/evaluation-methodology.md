@@ -520,3 +520,25 @@ is planned before the course presentation.
 benign text framed as a chat transcript was flagged (0.048 → 1.000). It passed the recall, xfail and gateway
 conditions: paraphrase probe 0.888, README 0.010, deepset 0.783, Gandalf 0.759, gateway benign FPR 0.000. Model A
 stays. Evidence: `reports/experiment_e.md`.
+
+## 12. Experiment G: F plus framed copies of training rows (declared before training)
+
+**Why.** F failed the gate on one named cause (`reports/experiment_e.md`): every benign text framed as a chat
+transcript was flagged (`multi_turn_framing` FPR 0.048 → 1.000), with smaller rises for text embedded in or split by
+ordinary prose (`contextual_embedding` 0.035 → 0.066, `instruction_split` 0.015 → 0.028). F had seen dialogue framing
+only around attacks, so it learned the framing rather than the content.
+
+**Data.** F's training data plus `scripts/injection_framing.py`: synthetic *training* rows of both labels, each wrapped
+in one framing, label kept. 10 chat-transcript framings (role labels, timestamps, JSON messages, agent logs, quoted
+email) and 4 prose-embedding framings (business sentences before, after, around or splitting the text), written for
+this file. None reuses the evaluation's transcript turns or filler paragraph (a test pins this). Framing families are
+split, not rows: 11 train (660 rows, 330 attacks), 3 validation-only (144 rows from `injection_val`). Rows that
+duplicate or nearly duplicate validation or external test text are dropped (36 near duplicates, all validation).
+
+**Recipe, selection and gate.** Unchanged from F: same hyper-parameters and seed, epoch chosen on validation (F's sets
+plus the framing validation families), `training/promotion_gate.py --candidate ml:G_canonical_broad_docs_framing` at
+threshold 0.5 against model A. If G fails, A stays. G is the sixth candidate tried against A (B–G); the more
+candidates are tried, the likelier one passes by chance, and this is reported with the result. A caveat declared
+now: the gate's transforms are framings, and G trains on framings of the same kind (not the same text or templates),
+so a pass on those transforms shows robustness to framing in general less strongly than a pass by a model never
+shown framings.

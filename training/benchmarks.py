@@ -613,6 +613,9 @@ EXPERIMENT_TRAIN = {
     "E_canonical_broad": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
     # E's data plus benign project documentation (scripts/injection_docs.py) and paraphrase attacks weighted x3.
     "F_canonical_broad_docs": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # F's data plus framed copies of synthetic training rows, both labels (scripts/injection_framing.py).
+    "G_canonical_broad_docs_framing": ["synthetic_train", "deepset_train", "promptbench_train",
+                                       "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",
