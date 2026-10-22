@@ -73,3 +73,12 @@ KEEP MODEL A
 - The lower learning rate lost the paraphrase lesson F learned (validation paraphrase recall 1.000 → 0.964 alone).
 - Seven candidates have been declared against A. Further screening (seeds, DeBERTa-v3-small) runs on validation
   only; another gate run would be the eighth candidate and must be read with that in mind.
+
+## After the gate (validation only)
+
+- G re-checked under the stricter screening: same two failures (alt-leetspeak, double encoding); paraphrase-attack
+  validation recall 1.000.
+- Seed 7, seed 123 and DeBERTa-v3-small variants were not completed: the seed 7 run grew to 8.3 GB on the 8 GB
+  machine and stalled in swap (epoch 2, step 369 for an hour), so the queue was stopped at 07:27. Seed variance and a
+  stronger base model remain untested; they need a machine with more memory (or a cloud GPU).
+- Full test suite after the ensemble support was added: 907 passed, 3 xfailed (unchanged; model A stays).

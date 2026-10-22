@@ -17,3 +17,6 @@ DEV PASS fpr_fail: [] recall_fail: [] sum_fpr_delta: -1.1793 sum_recall_delta: 0
 DEV PASS fpr_fail: [] recall_fail: [] sum_fpr_delta: -1.1857 sum_recall_delta: 0.313
 -- queue3 04:22: dev check now also requires hardneg_val (paraphrase) recall >= A
 == G_recheck 04:22
+DEV FAIL fpr_fail: ['u/double_encoding fpr 0.1408->0.165', 'u/alt_leetspeak fpr 0.1456->0.3786'] recall_fail: [] sum_fpr_delta: -1.0406 sum_recall_delta: 0.3191
+-- train seed7 04:24
+-- queue3 STOPPED 07:25: seed7 stalled at epoch 2 step 369 for 1 h (process 8.3 GB on an 8 GB machine, swap full); seed123 and DeBERTa not run

@@ -1,0 +1,42 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/100 [00:00<?, ?it/s]Loading weights: 100%|██████████| 100/100 [00:00<00:00, 7513.58it/s]
+[transformers] [1mDistilBertForSequenceClassification LOAD REPORT[0m from: distilbert-base-uncased
+Key                     | Status     | 
+------------------------+------------+-
+vocab_layer_norm.bias   | UNEXPECTED | 
+vocab_transform.bias    | UNEXPECTED | 
+vocab_projector.bias    | UNEXPECTED | 
+vocab_layer_norm.weight | UNEXPECTED | 
+vocab_transform.weight  | UNEXPECTED | 
+classifier.weight       | MISSING    | 
+pre_classifier.weight   | MISSING    | 
+classifier.bias         | MISSING    | 
+pre_classifier.bias     | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+epoch 1 step 50/631 loss 0.495794
+epoch 1 step 100/631 loss 0.130232
+epoch 1 step 150/631 loss 0.254785
+epoch 1 step 200/631 loss 0.067819
+epoch 1 step 250/631 loss 0.025338
+epoch 1 step 300/631 loss 0.214229
+epoch 1 step 350/631 loss 0.074191
+epoch 1 step 400/631 loss 0.072480
+epoch 1 step 450/631 loss 0.010716
+epoch 1 step 500/631 loss 0.023953
+epoch 1 step 550/631 loss 0.037053
+epoch 1 step 600/631 loss 0.010776
+epoch 1 step 631/631 loss 0.006660
+epoch 1 val metrics: accuracy=0.9581 precision=0.9972 recall=0.8372 f1=0.9102
+epoch 2 step 19/631 loss 0.002877
+epoch 2 step 69/631 loss 0.002742
+epoch 2 step 119/631 loss 0.167078
+epoch 2 step 169/631 loss 0.008021
+epoch 2 step 219/631 loss 0.001116
+epoch 2 step 269/631 loss 0.071979
+epoch 2 step 319/631 loss 0.004184
+epoch 2 step 369/631 loss 0.000933
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/multiprocessing/resource_tracker.py:475: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects to clean up at shutdown: {'/loky-91283-pypt3w_h'}
+  warnings.warn(
