@@ -574,3 +574,32 @@ paraphrase probe (0.176 < 0.85); it passed the gateway condition (benign FPR 0.0
 average with A cannot reach 0.85 on the paraphrase probe (A scores 0.254, rules 0), which should have been seen
 before H was declared. The screening now also requires paraphrase-attack validation recall ≥ A. Evidence:
 `reports/experiment_g_h.md`.
+
+## 14. Candidate I: similarity bank and score fusion around model A (declared before fitting)
+
+**Why a different approach.** Seven retrained or averaged classifiers (B–H) failed the gate, and the 8 GB machine
+cannot train larger models. Candidate I keeps model A unchanged and adds two parts around it, with no network
+training: a sentence-embedding **similarity bank** (how close a segment is to known attacks and to known benign
+text), and a small **fusion** model that combines model A's probability with those two similarities.
+
+**What I is.** A model dir (`app/models/experiments/I_*`, `metadata.json` with a `stack` key) loaded by
+`MLInjectionClassifier`. Per segment: `p = sigmoid(w1·logit(p_A) + w2·s_attack + w3·s_benign + b)`, where
+`s_attack` / `s_benign` are the mean cosine similarity of the 3 nearest bank rows of each label. Rules,
+canonicalisation, segmenting, the noisy-OR with the rule score and the 0.5 threshold are unchanged.
+
+**Data.** Bank: training splits only (built `synthetic_train`, `deepset_train`, `promptbench_train`,
+`harmbench_indirect_train`; processed `injection_{hardneg,broad,docs,framing}_train`), canonical text, exact
+duplicates removed. Fusion fit: logistic regression (C = 1, no class weights) on a fixed half of the validation
+rows (`training/fusion_split.py`: first byte of SHA-256 of the raw text even → fit). No test set, paraphrase probe
+or workspace document is used in building or choosing I.
+
+**Variants (two, fixed now).** `I_en`: `sentence-transformers/all-MiniLM-L6-v2`. `I_multi`:
+`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (deepset contains German). k = 3 for both.
+
+**Screening.** `training/dev_check.py --half screen`: the same rules as §13 (benign FPR not above A on any
+validation set or transform; synthetic and paraphrase-attack validation recall not below A), applied to the
+other half only, for both A and the variant. If both pass, the one with the larger summed FPR reduction is chosen
+(tie: `I_en`, the smaller model). If neither passes, no gate run is made and A stays.
+
+**Gate.** Unchanged (`training/promotion_gate.py`), run once on the chosen variant. I is the eighth candidate
+declared against A; that is reported with the result, and a pass is read with it in mind.
