@@ -34,12 +34,16 @@ def _jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def dev_sets() -> dict[str, list[dict[str, Any]]]:
+def dev_sets(half: str = "all") -> dict[str, list[dict[str, Any]]]:
     from training.benchmarks import load_built
     from training.evaluate_extended import SEED, adversarial_transforms, unseen_transforms
 
     sets = {n: _jsonl(PROCESSED / f"{n}.jsonl") for n in LOCAL_VAL if (PROCESSED / f"{n}.jsonl").exists()}
     sets |= {n: load_built(n) for n in BUILT_VAL}
+    if half != "all":
+        from training.fusion_split import filter_half
+
+        sets = {n: filter_half(rows, half) for n, rows in sets.items()}
     base = sets["injection_val"]
     for prefix, fns in (("t", adversarial_transforms()), ("u", unseen_transforms())):
         for name, fn in fns.items():
@@ -98,10 +102,15 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--candidate", type=Path, nargs="+", required=True, help="one model dir, or several to average")
     p.add_argument("--baseline", type=Path, default=ROOT / "app" / "models" / "prompt_classifier")
-    p.add_argument("--baseline-cache", type=Path, default=ROOT / "reports" / "dev" / "dev_A.json")
+    p.add_argument("--baseline-cache", type=Path, default=None,
+                   help="default reports/dev/dev_A.json (dev_A_screen.json with --half screen)")
+    p.add_argument("--half", choices=["all", "screen"], default="all",
+                   help="screen: only validation rows in the screen half (training/fusion_split.py)")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
-    sets = dev_sets()
+    if a.baseline_cache is None:
+        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen.json")
+    sets = dev_sets(a.half)
     if a.baseline_cache.exists():
         base = json.loads(a.baseline_cache.read_text())
     else:
@@ -109,7 +118,7 @@ def main() -> None:
         a.baseline_cache.parent.mkdir(parents=True, exist_ok=True)
         a.baseline_cache.write_text(json.dumps(base, indent=2))
     cand = score_model(list(a.candidate), sets)
-    verdict = compare(base, cand) | {"candidate": [str(c) for c in a.candidate], "scores": cand}
+    verdict = compare(base, cand) | {"candidate": [str(c) for c in a.candidate], "half": a.half, "scores": cand}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(verdict, indent=2))
     print(("DEV PASS" if verdict["pass"] else "DEV FAIL"), "fpr_fail:", verdict["fpr_fail"],

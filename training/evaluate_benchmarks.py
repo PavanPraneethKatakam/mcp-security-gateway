@@ -467,7 +467,8 @@ LABELS = {"rules": "Rule-only", "ml:A_synthetic_baseline": "ML A (synthetic)",
           "ml:E_canonical_broad": "ML E (D + benchmarks + broad benign)",
           "ml:F_canonical_broad_docs": "ML F (E + docs + paraphrase x3)",
           "ml:G_canonical_broad_docs_framing": "ML G (F + framed rows)",
-          "ml:H_ensemble_A_Glr": "ML H (mean of A and G at lr 2e-5)"}
+          "ml:H_ensemble_A_Glr": "ML H (mean of A and G at lr 2e-5)",
+          "ml:I_multi": "ML I (A + similarity bank + fusion)"}
 
 
 def make_figures(rep: dict[str, Any], scores: dict[str, dict[str, list[float]]], val: dict[str, Any],

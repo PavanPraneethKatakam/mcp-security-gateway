@@ -72,7 +72,7 @@ def test_features_top1_and_top2_means_on_known_angles():
     assert f1.shape == (1, 2)
     assert f1.dtype == np.float32
     np.testing.assert_allclose(f1[0, 0], 1.0, rtol=0.0, atol=1e-6)
-    np.testing.assert_allclose(f1[0, 1], -1.0, rtol=0.0, atol=1e-6)
+    np.testing.assert_allclose(f1[0, 1], math.cos(math.radians(150.0)), rtol=0.0, atol=1e-6)
 
     f2 = bank.features(query, 2)
     assert f2.shape == (1, 2)

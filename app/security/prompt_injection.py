@@ -194,7 +194,11 @@ class RuleBasedInjectionDetector:
 
 
 class MLInjectionClassifier:
-    """Lazy DistilBERT-based injection classifier with safe fallback behaviour."""
+    """Lazy DistilBERT-based injection classifier with safe fallback behaviour.
+
+    A model dir may instead hold only ``metadata.json``: an ``ensemble`` (mean of member dirs) or a ``stack``
+    (base classifier + sentence-embedding similarity bank, fused by a logistic layer).
+    """
 
     def __init__(self, model_dir: Path, max_length: int | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -209,6 +213,7 @@ class MLInjectionClassifier:
         self._load_error: str | None = None
         self._metadata: dict[str, Any] = {}
         self._members: list[MLInjectionClassifier] = []
+        self._stack: dict[str, Any] | None = None
         self._loaded = False
 
     def load(self) -> bool:
@@ -221,7 +226,7 @@ class MLInjectionClassifier:
             config_path = self.model_dir / "config.json"
             metadata_path = self.model_dir / "metadata.json"
             if metadata_path.is_file() and not config_path.is_file():
-                return self._load_ensemble(metadata_path)
+                return self._load_composite(metadata_path)
             if not config_path.is_file() or not metadata_path.is_file():
                 self._load_error = "model_dir missing config.json or metadata.json"
                 logger.warning("Prompt injection model unavailable: %s", self._load_error)
@@ -254,6 +259,48 @@ class MLInjectionClassifier:
                     self._load_error,
                 )
                 return False
+
+    def _load_composite(self, metadata_path: Path) -> bool:
+        """Dispatch a config-less model dir on its metadata key: ``stack`` or ``ensemble``."""
+        try:
+            meta = json.loads(metadata_path.read_text())
+        except Exception:
+            meta = None
+        if isinstance(meta, dict) and "stack" in meta:
+            return self._load_stack(metadata_path)
+        return self._load_ensemble(metadata_path)
+
+    def _load_stack(self, metadata_path: Path) -> bool:
+        """A model dir whose metadata.json has a ``stack``: base classifier, sentence embedder and labelled
+        similarity bank (paths relative to the dir), fused by a logistic layer. Every part must load."""
+        try:
+            from app.security.similarity import SentenceEmbedder, SimilarityBank
+
+            self._metadata = json.loads(metadata_path.read_text())
+            cfg = self._metadata["stack"]
+            weights = [float(w) for w in cfg["weights"]]
+            if len(weights) != 3:
+                raise ValueError("stack weights must have three entries")
+            base = MLInjectionClassifier((self.model_dir / cfg["classifier"]).resolve())
+            if not base.load():
+                raise RuntimeError(f"stack base classifier failed to load: {base.load_error}")
+            embedder = SentenceEmbedder(
+                (self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128))
+            )
+            embedder.load()
+            bank = SimilarityBank.load(self.model_dir / cfg["bank"])
+            self._stack = {
+                "base": base, "embedder": embedder, "bank": bank,
+                "k": int(cfg["k"]), "weights": weights, "bias": float(cfg["bias"]),
+            }
+            self.max_length = base.max_length
+            self._available, self._load_error = True, None
+            return True
+        except Exception as exc:
+            self._available, self._stack = False, None
+            self._load_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("Failed to load prompt injection stack from %s: %s", self.model_dir, self._load_error)
+            return False
 
     def _load_ensemble(self, metadata_path: Path) -> bool:
         """A model dir whose metadata.json lists ``ensemble`` member dirs (relative to it) and no weights: the
@@ -301,6 +348,13 @@ class MLInjectionClassifier:
             raise RuntimeError(f"Model not available: {self._load_error}")
         if not texts:
             return []
+        if self._stack is not None:
+            from app.security.similarity import fuse, fusion_features
+
+            st = self._stack
+            p = st["base"].predict_proba(texts)
+            sims = st["bank"].features(st["embedder"].embed(texts), st["k"])
+            return fuse(fusion_features(p, sims), st["weights"], st["bias"])
         if self._members:
             per = [m.predict_proba(texts) for m in self._members]
             return [sum(ps) / len(ps) for ps in zip(*per)]
@@ -412,6 +466,7 @@ class PromptInjectionDetector:
     ``mode="ml"`` with a loaded model: score = 1 - (1 - p_ml) * (1 - rule_score) (noisy-OR), where
     p_ml is the maximum classifier probability over model-sized segments and rule_score the maximum
     rule score over rule chunks.
+    The ML model may be a plain classifier, an ensemble or a similarity-fusion stack (see MLInjectionClassifier).
     ``mode="ml"`` without a usable model: rule score, method "fallback".
     ``mode="rules"``: rule score only (the baseline; unchanged by the segmenting above).
 
