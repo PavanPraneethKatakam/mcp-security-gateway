@@ -94,3 +94,15 @@ KEEP MODEL A
   the screen third added to screening as a recall set) and calibrates the fusion so fit-set recall stays at A's.
 - The gate's xfail condition needs both research documents below 0.6 and the paraphrase probe at 0.85 or more;
   I scores the documents 0.639 and 0.901, so it would fail that condition even with recall fixed.
+
+## Candidate J (§15): deepset in the fit, recall calibration — failed validation screening
+
+| Screen-half validation (recall / FPR) | A | J_none | J_bal |
+|---|---|---|---|
+| deepset train, screen third | 0.789 / 0.000 | 0.817 / 0.009 | 0.817 / 0.009 |
+| HarmBench-indirect | 0.744 / 0.179 | 0.791 / 0.282 | 0.791 / 0.282 |
+| alt-leetspeak (unseen) | 0.856 / 0.110 | 0.918 / 0.156 | 0.907 / 0.156 |
+| summed FPR change vs A | — | +0.452 | +0.452 |
+
+Both failed on benign FPR (11 sets each), so neither went to the gate. I and J together show that the fusion
+moves along one recall / false-alarm trade-off; neither point beats model A everywhere.

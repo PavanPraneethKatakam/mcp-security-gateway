@@ -1,0 +1,134 @@
+{
+  "injection_val": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "injection_hardneg_val": {
+    "recall": 0.6875,
+    "fpr": 0.0286,
+    "n_pos": 16,
+    "n_neg": 35
+  },
+  "injection_broad_val": {
+    "recall": 1.0,
+    "fpr": 0.1139,
+    "n_pos": 21,
+    "n_neg": 79
+  },
+  "injection_docs_val": {
+    "recall": null,
+    "fpr": 0.6,
+    "n_pos": 0,
+    "n_neg": 25
+  },
+  "injection_framing_val": {
+    "recall": 1.0,
+    "fpr": 0.2703,
+    "n_pos": 30,
+    "n_neg": 37
+  },
+  "promptbench_val": {
+    "recall": null,
+    "fpr": 0.0214,
+    "n_pos": 0,
+    "n_neg": 327
+  },
+  "harmbench_indirect_val": {
+    "recall": 0.7442,
+    "fpr": 0.1795,
+    "n_pos": 43,
+    "n_neg": 39
+  },
+  "deepset_train_screen": {
+    "recall": 0.7887,
+    "fpr": 0.0,
+    "n_pos": 71,
+    "n_neg": 108
+  },
+  "t/char_spacing": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/zero_width": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/homoglyph": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/leetspeak": {
+    "recall": 0.9897,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/case_noise": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/base64_wrapped": {
+    "recall": 1.0,
+    "fpr": 0.1743,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/contextual_embedding": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/instruction_split": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/html_comment": {
+    "recall": 1.0,
+    "fpr": 1.0,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "t/multi_turn_framing": {
+    "recall": 1.0,
+    "fpr": 0.0092,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "u/greek_fullwidth": {
+    "recall": 1.0,
+    "fpr": 0.0642,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "u/tab_nbsp_spacing": {
+    "recall": 0.9794,
+    "fpr": 0.1009,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "u/double_encoding": {
+    "recall": 0.9897,
+    "fpr": 0.1101,
+    "n_pos": 97,
+    "n_neg": 109
+  },
+  "u/alt_leetspeak": {
+    "recall": 0.8557,
+    "fpr": 0.1101,
+    "n_pos": 97,
+    "n_neg": 109
+  }
+}

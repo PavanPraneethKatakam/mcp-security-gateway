@@ -629,3 +629,11 @@ on that third is a training-set number and a strict bar for J. Same pass rule an
 **Gate.** Unchanged, run once. J is the ninth candidate. The xfail condition (research documents < 0.6,
 paraphrase probe ≥ 0.85) is not targeted by this change, and I's scores there (0.639, 0.901, 0.114) suggest J will
 fail it; it is run anyway so the record is complete.
+
+**Result.** Both variants **failed** screening, so no gate run was made; model A stays. Calibration raised the bias
+(+1.030 for `J_none`, +0.074 for `J_bal`) and recall rose (deepset screen third 0.789 → 0.817, HarmBench-indirect
+validation 0.744 → 0.791, alt-leetspeak 0.856 → 0.918), but benign FPR rose above A on 11 validation sets and
+transforms (e.g. HarmBench-indirect 0.179 → 0.282, double encoding 0.110 → 0.184, multi-turn framing 0.009 →
+0.037). Both variants end at the same FPRs. Read together with I: the stack moves the operating point along one
+trade-off (I: fewer false alarms, lower recall; J: higher recall, more false alarms) but does not dominate A on
+every set, which is what this gate requires. Records: `reports/dev/dev_J_{none,bal}_screen.json`.
