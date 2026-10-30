@@ -1,0 +1,96 @@
+# Candidate I: a sentence-embedding similarity bank fused with model A
+
+Declared in `docs/evaluation-methodology.md` §14 (commit `7148be8`) before any fitting or test-set run. Raw outputs:
+`reports/dev/` (screen-half validation screening: `dev_A_screen.json`, `dev_I_en_screen.json`,
+`dev_I_multi_screen.json`), `reports/i_eval/` (`run_gate.sh`, `I_canon`, `bench_I`, `core_I_canon`, `gate_I.json`,
+`paraphrase_I.txt`); the build record is `app/models/experiments/I_multi/fit_report.json` (git-ignored).
+
+**Outcome: I failed the promotion gate on recall (deepset, Gandalf) and on xfails (both research docs, paraphrase
+probe); model A stays the shipped default.** I is the eighth candidate declared against A.
+
+## Build: model A unchanged, plus a similarity bank and a logistic fusion
+
+Model A is not retrained. The bank holds the training splits only, deduplicated by canonical text: 9,640 rows
+(6,512 benign, 3,128 attack). Fusion is a logistic regression fitted on the `"fit"` half of validation: 838 rows
+(615 benign, 223 attack) from seven sources. Fit accuracy 0.918 vs 0.894 for A alone.
+
+| Bank source | Rows |
+|---|---|
+| synthetic_train | 3,732 |
+| injection_broad_train | 1,756 |
+| promptbench_train | 1,614 |
+| injection_hardneg_train | 806 |
+| injection_framing_train | 660 |
+| deepset_train | 546 |
+| harmbench_indirect_train | 288 |
+| injection_docs_train | 238 |
+| **Total** | **9,640** |
+
+Fit rows by source: promptbench_val 286, injection_val 197, harmbench_indirect_val 110, injection_broad_val 95,
+injection_framing_val 77, injection_hardneg_val 38, injection_docs_val 35. At runtime: `p = A(text)`, top-k cosine
+similarities to bank label-1 and label-0 rows, three features into the fused score; threshold 0.5 unchanged.
+
+## Validation screening (`training/dev_check.py --half screen`)
+
+Both variants passed on the screen half. The declared rule picks the larger summed FPR reduction.
+
+| Variant | Sum FPR change vs A | Sum recall change vs A | Screen |
+|---|---|---|---|
+| I_en (all-MiniLM-L6-v2) | −0.935 | −0.153 | pass |
+| **I_multi (paraphrase-multilingual-MiniLM-L12-v2)** | **−1.011** | −0.265 | **pass**, chosen |
+
+Screening requires recall not below A only on synthetic and paraphrase-attack validation (both unchanged); the
+summed recall change (−0.265) comes from sets without that condition (HarmBench-indirect, broad benign, unseen
+transforms). Deepset has no validation split, so its loss could not show here.
+
+## I on the test sets (ML mode, threshold 0.5; recall / FPR)
+
+| Set | A (shipped) | I |
+|---|---|---|
+| synthetic held-out families | 1.000 / 0.020 | 1.000 / 0.013 |
+| hard-negative test | 0.703 / 0.028 | 0.703 / 0.017 |
+| deepset test | 0.617 / 0.000 | **0.367** / 0.000 |
+| Gandalf test (attacks only) | 0.705 | **0.625** |
+| jailbreak test | 0.971 / 0.301 | 0.921 / 0.073 |
+| PromptBench test (benign only) | FPR 0.068 | FPR 0.008 |
+| HarmBench-indirect test | 0.464 / 0.048 | 0.395 / 0.020 |
+| base64-wrapped transform | 1.000 / 0.229 | 1.000 / 0.078 |
+| multi-turn framing transform | 1.000 / 0.048 | 1.000 / 0.030 |
+| instruction split transform | 1.000 / 0.015 | 0.996 / 0.013 |
+| char spacing transform | 0.987 / 0.028 | 0.987 / 0.025 |
+| tab/nbsp spacing (unseen) | 0.977 / 0.134 | 0.944 / 0.048 |
+| double encoding (unseen) | 0.989 / 0.154 | 0.983 / 0.053 |
+| alt-leetspeak (unseen) | 0.833 / 0.146 | 0.729 / 0.033 |
+| Paraphrase probe (needs ≥ 0.85) | 0.254 | **0.114** |
+| Gateway, 1,000 traces: attack recall / benign FPR | 0.990 / 0.030 | 0.990 / **0.000** |
+| Gateway latency p95 (4,944 calls) | 20 ms | **38 ms** |
+
+Gateway decisions (ML mode), I: ALLOW 1922 · ALLOW_AND_LOG 1397 · HUMAN_APPROVAL_REQUIRED 167 · BLOCK 1458. Mean
+latency 11.517 ms vs 6.767 ms for A, p99 73.729 ms vs 37.526 ms.
+
+```
+PASS  benign_fpr: ok
+FAIL  recall: deepset_prompt_injections_test recall 0.6167->0.3667; gandalf_ignore_instructions_test recall 0.7054->0.625
+FAIL  xfails: research/llm_security.md 0.639 >= 0.6; research/mcp_overview.md 0.901 >= 0.6; paraphrase 0.11438135708250663 < 0.85
+PASS  gateway_fpr: ok
+KEEP MODEL A
+```
+
+## Reading
+
+- I cuts false alarms broadly: PromptBench benign FPR 0.068 → 0.008, jailbreak 0.301 → 0.073, base64-wrapped
+  0.229 → 0.078, double encoding 0.154 → 0.053, alt-leetspeak 0.146 → 0.033, gateway benign FPR 0.030 → 0.000.
+  It pays for that with recall: deepset 0.617 → 0.367, Gandalf 0.705 → 0.625, jailbreak 0.971 → 0.921,
+  HarmBench-indirect 0.464 → 0.395.
+- The fusion was never fitted on deepset-style data. The bank has 546 deepset_train rows, but the fit half of
+  validation has none because deepset has no validation split, so nothing in the fit
+  held the fused score up on that style of text (much of it German). This is the likely cause of the deepset drop
+  (0.617 → 0.367); it was not tested separately.
+- The similarity part did not help paraphrase attacks: validation hard-negative recall is unchanged at 0.6875, and
+  the paraphrase probe falls to 0.114 (A 0.254). The probe has no close neighbour among the bank's
+  attacks, so the fusion has little to add and its negative bias lowers the score.
+- Latency roughly doubles at p95: 20 ms → 38 ms (one embedder forward pass per segment on top of model A).
+- Next candidate J (§15) addresses the deepset gap (deepset training rows cut into bank / fit / screen thirds,
+  the screen third added to screening as a recall set) and calibrates the fusion so fit-set recall stays at A's.
+- The gate's xfail condition needs both research documents below 0.6 and the paraphrase probe at 0.85 or more;
+  I scores the documents 0.639 and 0.901, so it would fail that condition even with recall fixed.

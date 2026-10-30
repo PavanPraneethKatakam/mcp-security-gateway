@@ -102,6 +102,15 @@ def test_build_writes_artifacts(data, tmp_path):
 
 def test_main_parses_args(monkeypatch, tmp_path):
     got = {}
-    monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base: got.update(out=out, emb=emb, k=k, base=base))
+    monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base, **kw: got.update(out=out, emb=emb, k=k, base=base, kw=kw))
     build_stack.main(["--embedder", "x/y", "--k", "5", "--out", str(tmp_path / "o")])
     assert got["emb"] == "x/y" and got["k"] == 5 and got["base"].name == "prompt_classifier"
+    assert got["kw"] == {"deepset_split": False, "class_weight": "none", "calibrate_recall": False}
+
+
+def test_main_parses_j_flags(monkeypatch, tmp_path):
+    got = {}
+    monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base, **kw: got.update(kw))
+    build_stack.main(["--embedder", "x/y", "--out", str(tmp_path / "o"), "--deepset-split",
+                      "--class-weight", "balanced", "--calibrate-recall"])
+    assert got == {"deepset_split": True, "class_weight": "balanced", "calibrate_recall": True}

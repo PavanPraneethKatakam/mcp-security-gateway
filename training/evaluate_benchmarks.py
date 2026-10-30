@@ -91,7 +91,10 @@ def _has_weights(d: Path) -> bool:
     if any((d / f).exists() for f in ("model.safetensors", "pytorch_model.bin")):
         return True
     meta = d / "metadata.json"           # an ensemble dir: no weights of its own, every member must have them
-    members = json.loads(meta.read_text()).get("ensemble") if meta.exists() else None
+    info = json.loads(meta.read_text()) if meta.exists() else {}
+    if "stack" in info:                  # a stack dir: its base classifier must have weights
+        return _has_weights((d / info["stack"]["classifier"]).resolve()) and (d / info["stack"]["bank"]).exists()
+    members = info.get("ensemble")
     return bool(members) and all(_has_weights((d / m).resolve()) for m in members)
 
 

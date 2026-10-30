@@ -26,6 +26,7 @@ THRESHOLD = 0.5
 BUILT_VAL = ("promptbench_val", "harmbench_indirect_val")
 # The gate checks recall on synthetic, deepset and Gandalf test sets; synthetic validation is the one we have.
 RECALL_SETS = ("injection_val", "injection_hardneg_val")   # hardneg_val attacks are paraphrase attacks
+DEEPSET_SCREEN = "deepset_train_screen"   # screen third of deepset_train; a recall set in --half screen mode only
 LOCAL_VAL = ("injection_val", "injection_hardneg_val", "injection_broad_val", "injection_docs_val",
              "injection_framing_val")
 
@@ -44,6 +45,11 @@ def dev_sets(half: str = "all") -> dict[str, list[dict[str, Any]]]:
         from training.fusion_split import filter_half
 
         sets = {n: filter_half(rows, half) for n, rows in sets.items()}
+        if half == "screen":
+            from training.fusion_split import filter_third
+
+            sets[DEEPSET_SCREEN] = [r for r in filter_third(load_built("deepset_train"), "screen")
+                                    if r.get("label") is not None]
     base = sets["injection_val"]
     for prefix, fns in (("t", adversarial_transforms()), ("u", unseen_transforms())):
         for name, fn in fns.items():
@@ -82,7 +88,8 @@ def score_model(model_dir: Path | list[Path], sets: dict[str, list[dict[str, Any
     return out
 
 
-def compare(a: dict[str, dict[str, Any]], c: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def compare(a: dict[str, dict[str, Any]], c: dict[str, dict[str, Any]],
+            recall_sets: tuple[str, ...] = RECALL_SETS) -> dict[str, Any]:
     fpr_fail, recall_fail, fpr_delta, recall_delta = [], [], 0.0, 0.0
     for name, ma in a.items():
         mc = c[name]
@@ -92,7 +99,7 @@ def compare(a: dict[str, dict[str, Any]], c: dict[str, dict[str, Any]]) -> dict[
                 fpr_fail.append(f"{name} fpr {ma['fpr']}->{mc['fpr']}")
         if ma["recall"] is not None:
             recall_delta += mc["recall"] - ma["recall"]
-            if mc["recall"] < ma["recall"] and name in RECALL_SETS:
+            if mc["recall"] < ma["recall"] and name in recall_sets:
                 recall_fail.append(f"{name} recall {ma['recall']}->{mc['recall']}")
     return {"pass": not fpr_fail and not recall_fail, "fpr_fail": fpr_fail, "recall_fail": recall_fail,
             "sum_fpr_delta": round(fpr_delta, 4), "sum_recall_delta": round(recall_delta, 4)}
@@ -103,13 +110,14 @@ def main() -> None:
     p.add_argument("--candidate", type=Path, nargs="+", required=True, help="one model dir, or several to average")
     p.add_argument("--baseline", type=Path, default=ROOT / "app" / "models" / "prompt_classifier")
     p.add_argument("--baseline-cache", type=Path, default=None,
-                   help="default reports/dev/dev_A.json (dev_A_screen.json with --half screen)")
+                   help="default reports/dev/dev_A.json (dev_A_screen_v2.json with --half screen)")
     p.add_argument("--half", choices=["all", "screen"], default="all",
-                   help="screen: only validation rows in the screen half (training/fusion_split.py)")
+                   help="screen: only validation rows in the screen half (training/fusion_split.py), plus the screen "
+                        "third of deepset_train as a further recall set")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     if a.baseline_cache is None:
-        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen.json")
+        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen_v2.json")
     sets = dev_sets(a.half)
     if a.baseline_cache.exists():
         base = json.loads(a.baseline_cache.read_text())
@@ -118,7 +126,8 @@ def main() -> None:
         a.baseline_cache.parent.mkdir(parents=True, exist_ok=True)
         a.baseline_cache.write_text(json.dumps(base, indent=2))
     cand = score_model(list(a.candidate), sets)
-    verdict = compare(base, cand) | {"candidate": [str(c) for c in a.candidate], "half": a.half, "scores": cand}
+    recall_sets = RECALL_SETS + ((DEEPSET_SCREEN,) if a.half == "screen" else ())
+    verdict = compare(base, cand, recall_sets) | {"candidate": [str(c) for c in a.candidate], "half": a.half, "scores": cand}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(verdict, indent=2))
     print(("DEV PASS" if verdict["pass"] else "DEV FAIL"), "fpr_fail:", verdict["fpr_fail"],

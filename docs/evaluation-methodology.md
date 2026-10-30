@@ -603,3 +603,29 @@ other half only, for both A and the variant. If both pass, the one with the larg
 
 **Gate.** Unchanged (`training/promotion_gate.py`), run once on the chosen variant. I is the eighth candidate
 declared against A; that is reported with the result, and a pass is read with it in mind.
+
+**Result.** Both variants passed screening (summed FPR change −0.935 for `I_en`, −1.011 for `I_multi`), so `I_multi`
+was sent to the gate. It **failed** on recall (deepset 0.617 → 0.367, Gandalf 0.705 → 0.625) and on the xfails
+(research documents 0.639 and 0.901, paraphrase probe 0.114). It passed both FPR conditions, with large drops
+(jailbreak 0.301 → 0.073, PromptBench 0.068 → 0.008, gateway benign 0.030 → 0.000). Model A stays. Deepset has no
+validation split, so neither the fit nor the screening saw deepset-style text. Evidence: `reports/experiment_i.md`.
+
+## 15. Candidate J: I with deepset in the fit and recall calibration (declared before fitting)
+
+**Change from I.** Same embedder (`paraphrase-multilingual-MiniLM-L12-v2`), k = 3, bank and validation halves as
+§14, except: (1) `deepset_train` is cut into thirds by text hash (`fusion_split.third`): the bank keeps only the
+"bank" third, the "fit" third joins the fusion fit, and the "screen" third is used by neither; (2) after fitting,
+the fusion bias is raised by the smallest amount that makes fused recall on every fit source at least model A's
+(`build_stack.calibrate_bias`); it is never lowered.
+
+**Variants (two, fixed now).** `J_none` (no class weights) and `J_bal` (`class_weight="balanced"`), both with
+the deepset split and calibration.
+
+**Screening.** `dev_check.py --half screen`, which now also has the deepset "screen" third as a recall set
+(baseline cache `reports/dev/dev_A_screen_v2.json`). Model A was trained on all of `deepset_train`, so its recall
+on that third is a training-set number and a strict bar for J. Same pass rule and selection rule as §14 (tie:
+`J_none`). If neither passes, no gate run is made.
+
+**Gate.** Unchanged, run once. J is the ninth candidate. The xfail condition (research documents < 0.6,
+paraphrase probe ≥ 0.85) is not targeted by this change, and I's scores there (0.639, 0.901, 0.114) suggest J will
+fail it; it is run anyway so the record is complete.

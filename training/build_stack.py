@@ -5,6 +5,15 @@
 
 The bank uses training splits only; the fusion is fitted on the "fit" half of validation (training/fusion_split.py).
 The "screen" half and every test file are never read.
+
+Options for candidate J (all off by default, which reproduces candidate I):
+    --deepset-split      deepset has no validation split, so its training rows are cut in thirds by text hash
+                         (fusion_split.third): "bank" rows join the bank, "fit" rows join the fusion fit
+                         (source deepset_train_fit), "screen" rows are used by neither.
+    --class-weight balanced
+                         weight the fusion fit by class frequency.
+    --calibrate-recall   after fitting, raise the fusion bias just enough that on every fit source the fused recall
+                         is at least model A's (calibrate_bias).
 """
 
 from __future__ import annotations
@@ -22,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from training.fusion_split import filter_half  # noqa: E402
+from training.fusion_split import filter_half, filter_third  # noqa: E402
 
 PROCESSED = ROOT / "datasets" / "processed"
 BANK_BUILT = ("synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train")
@@ -30,6 +39,9 @@ BANK_LOCAL = ("injection_hardneg_train", "injection_broad_train", "injection_doc
 FIT_LOCAL = ("injection_val", "injection_hardneg_val", "injection_broad_val", "injection_docs_val",
              "injection_framing_val")
 FIT_BUILT = ("promptbench_val", "harmbench_indirect_val")
+DEEPSET_TRAIN = "deepset_train"
+DEEPSET_FIT = "deepset_train_fit"
+RECALL_MARGIN = 1e-6
 BATCH = 32
 
 
@@ -52,8 +64,11 @@ def _check_name(name: str, suffix: str) -> None:
         raise ValueError(f"{name!r} is not a {suffix.lstrip('_')} set")
 
 
-def load_bank_rows(processed: Path = PROCESSED, loader=None) -> tuple[list[str], list[int], dict[str, int]]:
-    """Canonical texts and labels of the training splits, deduplicated by exact canonical text."""
+def load_bank_rows(processed: Path = PROCESSED, loader=None,
+                   deepset_split: bool = False) -> tuple[list[str], list[int], dict[str, int]]:
+    """Canonical texts and labels of the training splits, deduplicated by exact canonical text.
+
+    With ``deepset_split`` only the "bank" third of deepset_train (by raw text) is kept."""
     if loader is None:
         from training.benchmarks import load_built as loader
     texts: list[str] = []
@@ -67,6 +82,9 @@ def load_bank_rows(processed: Path = PROCESSED, loader=None) -> tuple[list[str],
         for r in rows:
             if r.get("split", "train") != "train":
                 raise ValueError(f"{name}: non-train row (split={r['split']!r})")
+        if deepset_split and name == DEEPSET_TRAIN:
+            rows = filter_third(rows, "bank")
+        for r in rows:
             if r.get("label") is None:
                 continue
             c = _canon(r["text"])
@@ -80,8 +98,11 @@ def load_bank_rows(processed: Path = PROCESSED, loader=None) -> tuple[list[str],
     return texts, labels, counts
 
 
-def load_fit_rows(processed: Path = PROCESSED, loader=None) -> tuple[list[str], list[int], dict[str, int]]:
-    """Canonical texts and labels of the "fit" half of validation."""
+def load_fit_rows(processed: Path = PROCESSED, loader=None,
+                  deepset_split: bool = False) -> tuple[list[str], list[int], dict[str, int]]:
+    """Canonical texts and labels of the "fit" half of validation.
+
+    With ``deepset_split`` the "fit" third of deepset_train is appended last, as source deepset_train_fit."""
     if loader is None:
         from training.benchmarks import load_built as loader
     texts: list[str] = []
@@ -97,7 +118,66 @@ def load_fit_rows(processed: Path = PROCESSED, loader=None) -> tuple[list[str], 
         texts += [_canon(r["text"]) for r in kept]
         labels += [int(r["label"]) for r in kept]
         counts[name] = len(kept)
+    if deepset_split:
+        rows = loader(DEEPSET_TRAIN)
+        for r in rows:
+            if r.get("split", "train") != "train":
+                raise ValueError(f"{DEEPSET_TRAIN}: non-train row (split={r['split']!r})")
+        kept = [r for r in filter_third(rows, "fit") if r.get("label") is not None]
+        texts += [_canon(r["text"]) for r in kept]
+        labels += [int(r["label"]) for r in kept]
+        counts[DEEPSET_FIT] = len(kept)
     return texts, labels, counts
+
+
+def check_deepset_disjoint(bank_texts: list[str], fit_texts: list[str], fit_counts: dict[str, int]) -> None:
+    """Raise if a deepset fit text (the last ``fit_counts[DEEPSET_FIT]`` fit rows) is also a bank text."""
+    n = fit_counts.get(DEEPSET_FIT, 0)
+    deepset_fit = fit_texts[len(fit_texts) - n:] if n else []
+    overlap = set(deepset_fit) & set(bank_texts)
+    if overlap:
+        raise ValueError(f"{len(overlap)} deepset fit text(s) are also in the bank, e.g. {sorted(overlap)[0]!r}")
+
+
+def calibrate_bias(logits_z: np.ndarray, labels, sources, p_ml) -> tuple[float, dict[str, dict[str, Any]]]:
+    """Smallest bias increase after which no fit source's fused recall is below model A's.
+
+    ``logits_z`` is features @ w + b, so a row is flagged by the fusion when z >= 0 and by model A when p_ml >= 0.5.
+    Raising the bias by s flags a positive row when s >= -z. A source whose fused recall is short of A's needs the
+    k-th smallest of those per-row shifts, k being the number of positives A catches; the result is the largest need
+    over sources plus RECALL_MARGIN, or 0 when no source needs any. (Lowering the decision threshold is raising the
+    bias; the fused score only ever goes up.) Returns (shift, per-source recall and false-alarm rates).
+    """
+    z = np.asarray(logits_z, dtype=np.float64)
+    y = np.asarray(labels).astype(int)
+    p = np.asarray(p_ml, dtype=np.float64)
+    src = np.asarray(list(sources))
+    needs: list[float] = []
+    for name in dict.fromkeys(src.tolist()):
+        pos = (src == name) & (y == 1)
+        if not pos.any():
+            continue
+        k = int((p[pos] >= 0.5).sum())
+        if int((z[pos] >= 0).sum()) < k:
+            needs.append(float(np.sort(np.maximum(0.0, -z[pos]))[k - 1]))
+    shift = max(needs) + RECALL_MARGIN if needs else 0.0
+
+    per_source: dict[str, dict[str, Any]] = {}
+    for name in dict.fromkeys(src.tolist()):
+        pos, neg = (src == name) & (y == 1), (src == name) & (y == 0)
+        if not pos.any():
+            continue
+
+        def rate(mask: np.ndarray, flagged: np.ndarray) -> float | None:
+            return float(flagged[mask].mean()) if mask.any() else None
+
+        per_source[name] = {
+            "recall_A": rate(pos, p >= 0.5), "recall_fused_before": rate(pos, z >= 0),
+            "recall_fused_after": rate(pos, z + shift >= 0),
+            "fpr_A": rate(neg, p >= 0.5), "fpr_fused_before": rate(neg, z >= 0),
+            "fpr_fused_after": rate(neg, z + shift >= 0),
+        }
+    return shift, per_source
 
 
 def _embed_all(embedder, texts: list[str]) -> np.ndarray:
@@ -110,7 +190,10 @@ def _embed_all(embedder, texts: list[str]) -> np.ndarray:
 
 
 def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, classifier=None,
-          processed: Path = PROCESSED, loader=None) -> dict[str, Any]:
+          processed: Path = PROCESSED, loader=None, deepset_split: bool = False, class_weight: str = "none",
+          calibrate_recall: bool = False) -> dict[str, Any]:
+    if class_weight not in ("none", "balanced"):
+        raise ValueError(f"class_weight must be 'none' or 'balanced', got {class_weight!r}")
     from sklearn.linear_model import LogisticRegression
 
     from app.security.similarity import SentenceEmbedder, SimilarityBank, fusion_features
@@ -132,12 +215,14 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
         if not classifier.load():
             raise RuntimeError(f"base classifier unavailable: {classifier.load_error}")
 
-    b_texts, b_labels, b_counts = load_bank_rows(processed, loader)
+    b_texts, b_labels, b_counts = load_bank_rows(processed, loader, deepset_split)
     _log(f"bank rows: {len(b_texts)} {b_counts}")
     bank = SimilarityBank(_embed_all(embedder, b_texts), np.asarray(b_labels, dtype=np.int8))
     bank.save(out / "bank.npz")
 
-    f_texts, f_labels, f_counts = load_fit_rows(processed, loader)
+    f_texts, f_labels, f_counts = load_fit_rows(processed, loader, deepset_split)
+    if deepset_split:
+        check_deepset_disjoint(b_texts, f_texts, f_counts)
     _log(f"fit rows: {len(f_texts)} {f_counts}")
     p_ml: list[float] = []
     for i in range(0, len(f_texts), BATCH):
@@ -145,21 +230,34 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
     sims = bank.features(_embed_all(embedder, f_texts), k)
     feats = fusion_features(p_ml, sims)
     y = np.asarray(f_labels)
-    lr = LogisticRegression(C=1.0, max_iter=1000).fit(feats, y)
+    lr = LogisticRegression(C=1.0, max_iter=1000,
+                            class_weight=None if class_weight == "none" else class_weight).fit(feats, y)
     weights = [float(w) for w in lr.coef_[0]]
     bias = float(lr.intercept_[0])
     acc = float((lr.predict(feats) == y).mean())
     base_acc = float(((np.asarray(p_ml) >= 0.5) == y).mean())
+    calibration = None
+    if calibrate_recall:
+        fit_sources = [n for n, c in f_counts.items() for _ in range(c)]
+        z = feats.astype(np.float64) @ np.asarray(weights, dtype=np.float64) + bias
+        shift, per_source = calibrate_bias(z, y, fit_sources, p_ml)
+        calibration = {"bias_before": bias, "bias_after": bias + shift, "shift": shift, "per_source": per_source}
+        bias += shift
+        acc = float(((z + shift >= 0) == y).mean())
+        _log(f"calibrated bias by +{shift:.6f}: {json.dumps(per_source)}")
     _log(f"fit accuracy {acc:.4f} (model A alone {base_acc:.4f}) weights={weights} bias={bias:.4f}")
 
     rel = _relpath(Path(base), out)
+    options = {"deepset_split": deepset_split, "class_weight": class_weight, "calibrate_recall": calibrate_recall}
     meta = {
         "experiment": out.name,
         "embedder_id": embedder_id,
         "bank_sources": b_counts,
         "fit_sources": f_counts,
         "note": "Bank from training splits only; fusion fitted on the fit half of validation "
-                "(training/fusion_split.py). Screen half and test sets unused.",
+                "(training/fusion_split.py). Screen half and test sets unused."
+                + (" deepset_train is cut in thirds: bank / fit / screen (screen unused)." if deepset_split else ""),
+        "build_options": options,
         "stack": {"classifier": rel, "embedder": "embedder", "bank": "bank.npz", "k": k,
                   "weights": weights, "bias": bias, "embedder_max_length": 128},
     }
@@ -172,6 +270,8 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
         "fit_accuracy": round(acc, 4), "model_a_fit_accuracy": round(base_acc, 4),
         "coefficients": weights, "intercept": bias, "k": k,
     }
+    if calibration is not None:
+        report["calibration"] = calibration
     (out / "fit_report.json").write_text(json.dumps(report, indent=2))
     _log(f"wrote {out}")
     return meta
@@ -187,8 +287,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--k", type=int, default=3)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--base", type=Path, default=ROOT / "app" / "models" / "prompt_classifier")
+    p.add_argument("--deepset-split", action="store_true",
+                   help="cut deepset_train in thirds by text hash: bank / fit (as deepset_train_fit) / unused screen")
+    p.add_argument("--class-weight", choices=["none", "balanced"], default="none",
+                   help="class weighting of the fusion fit")
+    p.add_argument("--calibrate-recall", action="store_true",
+                   help="raise the fusion bias until every fit source's recall is at least model A's")
     a = p.parse_args(argv)
-    build(a.out, a.embedder, a.k, a.base)
+    build(a.out, a.embedder, a.k, a.base, deepset_split=a.deepset_split, class_weight=a.class_weight,
+          calibrate_recall=a.calibrate_recall)
 
 
 if __name__ == "__main__":
