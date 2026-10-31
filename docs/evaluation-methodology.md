@@ -665,3 +665,11 @@ tenth candidate. **Expected outcome, stated now:** on the fit half the boost cau
 paraphrase probe (≥ 0.85) is likely to fail, and the probe cleared only about half of the documentation false
 alarms, so the research documents may stay ≥ 0.6. K is run because its other conditions are testable and the
 mechanism is new, not because a pass is expected.
+
+**Result.** K **failed** screening, so no gate run was made; model A stays. Gains on the screen half: documentation
+FPR 0.600 → 0.280, PromptBench FPR 0.021 → 0.015, Gandalf validation recall 0.781 → 0.906, HarmBench-indirect
+recall 0.744 → 0.791. Failures, each one or two rows: benign FPR up on HarmBench-indirect (0.179 → 0.205),
+the deepset screen third (0.000 → 0.009), multi-turn framing (0.009 → 0.018), double encoding and alt-leetspeak
+(0.110 → 0.119); deepset screen recall 0.789 → 0.761 (two attacks vetoed). The fit-set guarantees did not
+carry over exactly to held-out rows. Nothing was re-tuned on the screen half. Record:
+`reports/dev/dev_K_probe_screen.json`.

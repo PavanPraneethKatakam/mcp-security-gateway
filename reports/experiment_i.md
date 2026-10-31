@@ -106,3 +106,22 @@ KEEP MODEL A
 
 Both failed on benign FPR (11 sets each), so neither went to the gate. I and J together show that the fusion
 moves along one recall / false-alarm trade-off; neither point beats model A everywhere.
+
+## Candidate K (§16): model A with a linear-probe veto and boost — failed validation screening
+
+K keeps model A's probability except where a logistic probe on frozen `all-mpnet-base-v2` embeddings is very
+sure (veto cap 0.3, boost floor 0.9, margins from the fit rows with a 0.5-logit gap). Exploration on the fit half
+only: `reports/dev/k_exploration.md`.
+
+| Screen half (recall / FPR) | A | K |
+|---|---|---|
+| documentation (benign) | — / 0.600 | — / **0.280** |
+| PromptBench (benign) | — / 0.021 | — / 0.015 |
+| Gandalf validation (attacks) | 0.781 | **0.906** |
+| HarmBench-indirect | 0.744 / 0.179 | 0.791 / 0.205 |
+| deepset train, screen third | 0.789 / 0.000 | 0.761 / 0.009 |
+| multi-turn framing transform | 1.000 / 0.009 | 1.000 / 0.018 |
+| double encoding / alt-leetspeak (unseen) | FPR 0.110 / 0.110 | FPR 0.119 / 0.119 |
+
+Summed FPR change −0.264, summed recall change +0.143, but six conditions fail by one or two rows each, so K did
+not go to the gate. K is the tenth candidate declared against A.
