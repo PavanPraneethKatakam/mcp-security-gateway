@@ -18,6 +18,10 @@ EMB = {"attack text": [1.0, 0.0], "benign text": [0.0, 1.0], "middle text": [0.6
 OVERRIDE = {"mode": "override", "veto_margin": -0.5, "veto_cap": 0.1, "boost_margin": 0.5, "boost_floor": 0.95}
 
 
+PROBE_W, PROBE_B = [2.0, -2.0], 0.25      # logit = 2 * x0 - 2 * x1 + 0.25 on the fake 2-d embeddings
+PROBE_STACK = OVERRIDE | {"signal": "probe", "probe": "probe.npz", "veto_margin": -1.0, "boost_margin": 1.0}
+
+
 class FakeEmbedder:
     def __init__(self, model_dir: Path, max_length: int = 128) -> None:
         self.model_dir = model_dir
@@ -50,15 +54,19 @@ def fakes(monkeypatch):
     monkeypatch.setattr(similarity, "SentenceEmbedder", FakeEmbedder)
 
 
-def _stack_dir(tmp_path: Path, with_bank: bool = True, stack: dict | None = None) -> Path:
-    """``stack`` replaces the weights and bias of the default fusion config (keys of the override mode, say)."""
+def _stack_dir(tmp_path: Path, with_bank: bool = True, stack: dict | None = None, probe: bool = False) -> Path:
+    """``stack`` replaces the weights and bias of the default fusion config (keys of the override mode, say).
+    ``probe`` writes probe.npz (PROBE_W, PROBE_B) and no bank, for a stack with ``"signal": "probe"``."""
     d = tmp_path / "stack"
     d.mkdir()
     (tmp_path / "base").mkdir()
     cfg = {"classifier": "../base", "embedder": "embedder", "bank": "bank.npz", "k": 1,
            "embedder_max_length": 128} | (stack if stack is not None else {"weights": WEIGHTS, "bias": BIAS})
     (d / "metadata.json").write_text(json.dumps({"experiment": "I_test", "stack": cfg}))
-    if with_bank:
+    if probe:
+        similarity.LinearProbe(np.array(PROBE_W), PROBE_B).save(d / "probe.npz")
+        cfg.pop("bank")
+    elif with_bank:
         emb = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
         similarity.SimilarityBank(emb, np.array([1, 0])).save(d / "bank.npz")
     return d
@@ -190,5 +198,72 @@ def test_explicit_fusion_mode_matches_default(tmp_path, fakes):
 
 def test_detector_uses_override_stack(tmp_path, fakes):
     det = PromptInjectionDetector("ml", _stack_dir(tmp_path, stack=OVERRIDE))
+    assert det._ensure_ml() is True
+    assert det._ml_probabilities(["benign text", "attack text"]) == pytest.approx([0.1, 0.95])
+
+
+# --- probe signal ----------------------------------------------------------------------------------------------
+
+
+def test_probe_stack_loads_without_a_bank_and_uses_the_probe_logit(tmp_path, fakes):
+    d = _stack_dir(tmp_path, stack=PROBE_STACK, probe=True)
+    assert not (d / "bank.npz").exists()
+    clf = MLInjectionClassifier(d)
+    assert clf.load() is True and clf.available and clf.load_error is None
+    # logits: attack 2.25 (>= boost 1.0: 0.9 -> 0.95), benign -1.75 (<= veto -1.0: 0.2 -> 0.1),
+    # middle 2*0.6 - 2*0.8 + 0.25 = -0.15 (untouched, 0.4), odd attack as attack (0.05 -> 0.95), odd benign as benign (0.7 -> 0.1)
+    got = clf.predict_proba(["attack text", "benign text", "middle text", "odd attack", "odd benign"])
+    assert got == pytest.approx([0.95, 0.1, 0.4, 0.95, 0.1])
+    assert all(type(v) is float for v in got)
+    assert clf.predict_proba([]) == []
+
+
+def test_probe_stack_thresholds_apply_to_the_logit_not_a_similarity_margin(tmp_path, fakes):
+    # the margin of "middle text" is the probe logit -0.15: a veto margin just above it caps the text
+    capped = MLInjectionClassifier(_stack_dir(tmp_path, stack=PROBE_STACK | {"veto_margin": -0.1}, probe=True))
+    assert capped.load() is True and capped.predict_proba(["middle text"]) == pytest.approx([0.1])
+
+
+def test_probe_stack_disabled_zones_keep_model_a(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=PROBE_STACK | {"veto_margin": None, "boost_margin": None},
+                                           probe=True))
+    assert clf.load() is True
+    assert clf.predict_proba(["attack text", "benign text"]) == pytest.approx([0.9, 0.2])
+
+
+def test_probe_stack_missing_probe_file_makes_stack_unavailable(tmp_path, fakes):
+    d = _stack_dir(tmp_path, stack=PROBE_STACK, probe=True)
+    (d / "probe.npz").unlink()
+    clf = MLInjectionClassifier(d)
+    assert clf.load() is False and not clf.available and clf.load_error
+    with pytest.raises(RuntimeError):
+        clf.predict_proba(["attack text"])
+
+
+def test_probe_stack_without_probe_key_makes_stack_unavailable(tmp_path, fakes):
+    stack = {k: v for k, v in PROBE_STACK.items() if k != "probe"}
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=stack, probe=True))
+    assert clf.load() is False and "probe" in clf.load_error
+
+
+def test_unknown_stack_signal_makes_stack_unavailable(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {"signal": "oracle"}))
+    assert clf.load() is False and not clf.available and "oracle" in clf.load_error
+
+
+def test_probe_signal_needs_override_mode(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack={"signal": "probe", "probe": "probe.npz",
+                                                            "weights": WEIGHTS, "bias": BIAS}, probe=True))
+    assert clf.load() is False and "override" in clf.load_error
+
+
+def test_explicit_bank_signal_matches_default(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {"signal": "bank"}))
+    assert clf.load() is True
+    assert clf.predict_proba(["attack text", "benign text", "middle text"]) == pytest.approx([0.95, 0.1, 0.4])
+
+
+def test_detector_uses_probe_stack(tmp_path, fakes):
+    det = PromptInjectionDetector("ml", _stack_dir(tmp_path, stack=PROBE_STACK, probe=True))
     assert det._ensure_ml() is True
     assert det._ml_probabilities(["benign text", "attack text"]) == pytest.approx([0.1, 0.95])

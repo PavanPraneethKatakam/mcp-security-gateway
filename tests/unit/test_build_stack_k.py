@@ -284,6 +284,90 @@ def test_override_mode_rejects_fusion_only_options_and_unknown_modes(data, tmp_p
         _build(data, tmp_path, "K_bad3", mode="blend")
 
 
+# --- probe signal ------------------------------------------------------------------------------------------------
+
+def _probe_fit(data, probe_c=3.0):
+    """Independent re-fit of the probe on the bank rows, plus the fit rows' labels, embeddings and A probabilities."""
+    from sklearn.linear_model import LogisticRegression
+
+    proc, loader = data
+    b_texts, b_labels, _ = build_stack.load_bank_rows(proc, loader)
+    f_texts, f_labels, _ = build_stack.load_fit_rows(proc, loader)
+    emb = FakeEmbedder()
+    lr = LogisticRegression(C=probe_c, class_weight="balanced", max_iter=3000).fit(emb.embed(b_texts), b_labels)
+    return lr, np.asarray(f_labels), emb.embed(f_texts), FakeClassifier().predict_proba(f_texts)
+
+
+def test_probe_build_writes_probe_and_no_bank_and_margins_from_logits(data, tmp_path):
+    from app.security.similarity import LinearProbe
+
+    lr, y, f_emb, p_ml = _probe_fit(data)
+    meta = _build(data, tmp_path, "K_probe", mode="override", signal="probe", veto_gap=0.2, boost_gap=0.1)
+    out = tmp_path / "K_probe"
+    assert (out / "probe.npz").is_file() and not (out / "bank.npz").exists()
+    probe = LinearProbe.load(out / "probe.npz")
+    assert probe.weights == pytest.approx(lr.coef_[0], abs=1e-4) and probe.bias == pytest.approx(lr.intercept_[0], abs=1e-4)
+    z = probe.logits(f_emb)
+    veto, boost = build_stack.compute_margins(np.column_stack([z, np.zeros(len(z))]), y, 0.2, 0.1, p_ml=p_ml)
+    st = meta["stack"]
+    assert st["mode"] == "override" and st["signal"] == "probe" and st["probe"] == "probe.npz"
+    assert "bank" not in st and st["k"] == 3 and st["classifier"] and st["embedder"] == "embedder"
+    assert st["veto_margin"] == pytest.approx(veto) and st["boost_margin"] == pytest.approx(boost)
+    assert st["veto_cap"] == 0.3 and st["boost_floor"] == 0.9
+    assert meta["build_options"]["signal"] == "probe" and meta["build_options"]["probe_c"] == 3.0
+    assert json.loads((out / "metadata.json").read_text()) == meta
+
+
+def test_probe_build_report_has_probe_fit_and_override_sections(data, tmp_path):
+    from sklearn.metrics import roc_auc_score
+
+    lr, y, f_emb, _ = _probe_fit(data, probe_c=1.5)
+    meta = _build(data, tmp_path, "K_probe_rep", mode="override", signal="probe", probe_c=1.5, veto_gap=0.2,
+                  boost_gap=0.1)
+    rep = json.loads((tmp_path / "K_probe_rep" / "fit_report.json").read_text())
+    assert rep["signal"] == "probe" and rep["probe_c"] == 1.5
+    assert rep["probe_train_rows_per_label"] == rep["bank_per_label"] and sum(rep["bank_per_label"].values()) > 0
+    assert rep["fit_auc_z"] == pytest.approx(roc_auc_score(y, f_emb @ lr.coef_[0] + lr.intercept_[0]), abs=1e-4)
+    assert 0.0 <= rep["probe_train_accuracy"] <= 1.0
+    assert rep["veto_margin"] == meta["stack"]["veto_margin"] and "per_source" in rep
+    assert set(rep["per_source"]) == set(meta["fit_sources"])
+
+
+def test_bank_signal_is_the_default_and_unchanged(data, tmp_path):
+    meta = _build(data, tmp_path, "K_default_signal", mode="override")
+    assert (tmp_path / "K_default_signal" / "bank.npz").is_file()
+    assert not (tmp_path / "K_default_signal" / "probe.npz").exists()
+    assert "signal" not in meta["stack"] and "probe" not in meta["stack"] and "signal" not in meta["build_options"]
+    assert meta == _build(data, tmp_path, "K_default_signal", mode="override", signal="bank")
+
+
+def test_probe_build_rejects_unknown_signal_and_fusion_mode(data, tmp_path):
+    with pytest.raises(ValueError, match="signal"):
+        _build(data, tmp_path, "K_bad_signal", mode="override", signal="svm")
+    with pytest.raises(ValueError, match="override mode only"):
+        _build(data, tmp_path, "K_probe_fusion", signal="probe")
+
+
+def test_probe_stack_metadata_loads_in_the_runtime_classifier(data, tmp_path, monkeypatch):
+    from app.security import similarity
+    from app.security.prompt_injection import MLInjectionClassifier
+
+    class Emb(FakeEmbedder):
+        def __init__(self, *a, **k): ...
+        def load(self): ...
+
+    meta = _build(data, tmp_path, "K_probe_load", mode="override", signal="probe", no_boost=True)
+    (tmp_path / "base").mkdir(exist_ok=True)
+    real_load = MLInjectionClassifier.load
+    monkeypatch.setattr(similarity, "SentenceEmbedder", Emb)
+    monkeypatch.setattr(MLInjectionClassifier, "load",
+                        lambda self: (setattr(self, "_available", True) or True) if self.model_dir.name == "base"
+                        else real_load(self))
+    clf = MLInjectionClassifier(tmp_path / "K_probe_load")
+    assert clf.load() is True and clf.load_error is None
+    assert clf.metadata["stack"] == meta["stack"]
+
+
 def test_extra_sources_join_bank_and_fit_and_are_reported(sources, data, tmp_path):
     extra = _roles(sources)
     meta = _build(data, tmp_path, "K_extra", mode="override", no_boost=True, extra_sources=True, extra=extra)
@@ -305,6 +389,16 @@ def test_extra_sources_are_off_by_default_and_fusion_still_builds_with_them(sour
     assert meta["build_options"] == {"deepset_split": False, "class_weight": "none", "calibrate_recall": False}
     fused = _build(data, tmp_path, "J_extra", extra_sources=True, extra=_roles(sources))
     assert "weights" in fused["stack"] and "mode" not in fused["stack"] and "gandalf_val_fit" in fused["fit_sources"]
+
+
+def test_main_parses_signal_flags(monkeypatch, tmp_path):
+    got = {}
+    monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base, **kw: got.update(kw))
+    build_stack.main(["--embedder", "x/y", "--out", str(tmp_path / "o")])
+    assert got["signal"] == "bank" and got["probe_c"] == 3.0
+    build_stack.main(["--embedder", "x/y", "--out", str(tmp_path / "o"), "--mode", "override", "--signal", "probe",
+                      "--probe-c", "0.5"])
+    assert got["signal"] == "probe" and got["probe_c"] == 0.5
 
 
 def test_main_parses_k_flags(monkeypatch, tmp_path):

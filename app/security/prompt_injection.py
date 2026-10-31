@@ -276,11 +276,16 @@ class MLInjectionClassifier:
         "override" keeps the base probability except in two margin zones (similarity.override). Every part must
         load."""
         try:
-            from app.security.similarity import SentenceEmbedder, SimilarityBank
+            from app.security.similarity import LinearProbe, SentenceEmbedder, SimilarityBank
 
             self._metadata = json.loads(metadata_path.read_text())
             cfg = self._metadata["stack"]
             mode = cfg.get("mode", "fusion")
+            signal = cfg.get("signal", "bank")
+            if signal not in ("bank", "probe"):
+                raise ValueError(f"unknown stack signal {signal!r}")
+            if signal == "probe" and mode != "override":
+                raise ValueError("stack signal 'probe' needs mode 'override'")
             if mode == "fusion":
                 weights = [float(w) for w in cfg["weights"]]
                 if len(weights) != 3:
@@ -304,10 +309,14 @@ class MLInjectionClassifier:
                 (self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128))
             )
             embedder.load()
-            bank = SimilarityBank.load(self.model_dir / cfg["bank"])
+            bank = probe = None
+            if signal == "probe":
+                probe = LinearProbe.load(self.model_dir / cfg["probe"])
+            else:
+                bank = SimilarityBank.load(self.model_dir / cfg["bank"])
             self._stack = {
-                "base": base, "embedder": embedder, "bank": bank,
-                "k": int(cfg["k"]), "mode": mode, **params,
+                "base": base, "embedder": embedder, "bank": bank, "probe": probe,
+                "k": int(cfg.get("k", 0)) if probe is not None else int(cfg["k"]), "mode": mode, **params,
             }
             self.max_length = base.max_length
             self._available, self._load_error = True, None
@@ -369,7 +378,14 @@ class MLInjectionClassifier:
 
             st = self._stack
             p = st["base"].predict_proba(texts)
-            sims = st["bank"].features(st["embedder"].embed(texts), st["k"])
+            emb = st["embedder"].embed(texts)
+            if st["probe"] is not None:   # the probe logit is the margin: sims = [z, 0]
+                import numpy as np
+
+                z = st["probe"].logits(emb)
+                sims = np.column_stack([z, np.zeros(len(z), dtype=z.dtype)])
+            else:
+                sims = st["bank"].features(emb, st["k"])
             if st["mode"] == "override":
                 return override(p, sims, st["veto_margin"], st["veto_cap"], st["boost_margin"], st["boost_floor"])
             return fuse(fusion_features(p, sims), st["weights"], st["bias"])

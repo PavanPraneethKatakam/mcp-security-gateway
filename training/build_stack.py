@@ -401,9 +401,15 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
           processed: Path = PROCESSED, loader=None, deepset_split: bool = False, class_weight: str = "none",
           calibrate_recall: bool = False, extra_sources: bool = False, extra=None, mode: str = "fusion",
           veto_gap: float = 0.05, boost_gap: float = 0.05, veto_cap: float = 0.3, boost_floor: float = 0.9,
-          no_veto: bool = False, no_boost: bool = False) -> dict[str, Any]:
+          no_veto: bool = False, no_boost: bool = False, signal: str = "bank",
+          probe_c: float = 3.0) -> dict[str, Any]:
     """Build a stack dir. ``extra`` is a precomputed ``extra_source_rows`` result (tests); with ``extra_sources``
-    and no ``extra`` it is computed here."""
+    and no ``extra`` it is computed here. ``signal`` "probe" (override mode only) replaces the similarity bank by a
+    logistic-regression probe on the bank rows' embeddings; its logit is the margin."""
+    if signal not in ("bank", "probe"):
+        raise ValueError(f"signal must be 'bank' or 'probe', got {signal!r}")
+    if signal == "probe" and mode != "override":
+        raise ValueError("--signal probe applies to the override mode only")
     if class_weight not in ("none", "balanced"):
         raise ValueError(f"class_weight must be 'none' or 'balanced', got {class_weight!r}")
     if mode not in ("fusion", "override"):
@@ -411,7 +417,7 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
     if mode == "override" and (class_weight != "none" or calibrate_recall):
         raise ValueError("--class-weight and --calibrate-recall apply to the fusion mode only")
 
-    from app.security.similarity import SentenceEmbedder, SimilarityBank, fusion_features
+    from app.security.similarity import LinearProbe, SentenceEmbedder, SimilarityBank, fusion_features
 
     extra_rows, extra_report = (None, None)
     if extra_sources:
@@ -437,8 +443,17 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
 
     b_texts, b_labels, b_counts = load_bank_rows(processed, loader, deepset_split, extra_rows)
     _log(f"bank rows: {len(b_texts)} {b_counts}")
-    bank = SimilarityBank(_embed_all(embedder, b_texts), np.asarray(b_labels, dtype=np.int8))
-    bank.save(out / "bank.npz")
+    b_emb = _embed_all(embedder, b_texts)
+    probe = bank = None
+    if signal == "probe":
+        from sklearn.linear_model import LogisticRegression
+
+        lr_probe = LogisticRegression(C=probe_c, class_weight="balanced", max_iter=3000).fit(b_emb, b_labels)
+        probe = LinearProbe(lr_probe.coef_[0], float(lr_probe.intercept_[0]))
+        probe.save(out / "probe.npz")
+    else:
+        bank = SimilarityBank(b_emb, np.asarray(b_labels, dtype=np.int8))
+        bank.save(out / "bank.npz")
 
     f_texts, f_labels, f_counts = load_fit_rows(processed, loader, deepset_split, extra_rows)
     if deepset_split or extra_rows is not None:
@@ -447,7 +462,12 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
     p_ml: list[float] = []
     for i in range(0, len(f_texts), BATCH):
         p_ml += list(classifier.predict_proba(f_texts[i:i + BATCH]))
-    sims = bank.features(_embed_all(embedder, f_texts), k)
+    f_emb = _embed_all(embedder, f_texts)
+    if probe is not None:
+        z = probe.logits(f_emb)
+        sims = np.column_stack([z, np.zeros(len(z))])
+    else:
+        sims = bank.features(f_emb, k)
     y = np.asarray(f_labels)
     base_acc = float(((np.asarray(p_ml) >= 0.5) == y).mean())
     fit_sources = [n for n, c in f_counts.items() for _ in range(c)]
@@ -463,7 +483,9 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
         "fit_rows": len(f_texts), "fit_per_source": f_counts,
         "fit_per_label": {str(c): int(sum(1 for v in f_labels if v == c)) for c in (0, 1)},
     }
-    stack: dict[str, Any] = {"classifier": rel, "embedder": "embedder", "bank": "bank.npz", "k": k}
+    stack: dict[str, Any] = {"classifier": rel, "embedder": "embedder", "k": k}
+    if probe is None:
+        stack["bank"] = "bank.npz"
 
     if mode == "fusion":
         from sklearn.linear_model import LogisticRegression
@@ -500,10 +522,26 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
                 "sets unused.")
         stack |= {"mode": "override", "veto_margin": veto_margin, "veto_cap": veto_cap,
                   "boost_margin": boost_margin, "boost_floor": boost_floor, "embedder_max_length": 128}
+        probe_report: dict[str, Any] = {}
+        if probe is not None:
+            from sklearn.metrics import roc_auc_score
+
+            b_logits = probe.logits(b_emb)
+            auc = float(roc_auc_score(y, z)) if len(set(y.tolist())) == 2 else None
+            probe_report = {"signal": "probe", "probe_c": probe_c,
+                            "probe_train_rows_per_label": report["bank_per_label"],
+                            "probe_train_accuracy": round(float(((b_logits >= 0) == np.asarray(b_labels)).mean()), 4),
+                            "fit_auc_z": auc}
+            options |= {"signal": "probe", "probe_c": probe_c}
+            note = ("Linear probe on the embeddings of the training rows; its logit is the margin of two zones, "
+                    "set from the fit rows (validation fit half), that change model A's probability. Screen half "
+                    "and test sets unused.")
+            stack |= {"signal": "probe", "probe": "probe.npz"}
+            _log(f"probe C={probe_c}: {json.dumps(probe_report)}")
         report |= {"model_a_fit_accuracy": round(base_acc, 4), "k": k,
                    "veto_margin": veto_margin, "veto_cap": veto_cap, "boost_margin": boost_margin,
                    "boost_floor": boost_floor, "veto_gap": veto_gap, "boost_gap": boost_gap,
-                   "per_source": per_source}
+                   "per_source": per_source} | probe_report
     if extra_report is not None:
         options["extra_sources"] = True
         note += " Extra sources (gandalf, jailbreak-classification) decontaminated against all built test sets."
@@ -546,6 +584,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--mode", choices=["fusion", "override"], default="fusion",
                    help="fusion: logistic fusion (candidates I, J); override: model A's score changed only in the "
                         "veto and boost similarity-margin zones (candidate K)")
+    p.add_argument("--signal", choices=["bank", "probe"], default="bank",
+                   help="override mode margin: bank = similarity-bank margin s_attack - s_benign; probe = logit of a "
+                        "logistic-regression probe on the bank rows' embeddings (gaps are then in logit units)")
+    p.add_argument("--probe-c", type=float, default=3.0, help="probe: inverse regularisation strength")
     p.add_argument("--veto-gap", type=float, default=0.05, help="veto margin = min attack margin - this")
     p.add_argument("--boost-gap", type=float, default=0.05, help="boost margin = max benign margin + this")
     p.add_argument("--veto-cap", type=float, default=0.3, help="veto zone: probability capped at this")
@@ -556,7 +598,7 @@ def main(argv: list[str] | None = None) -> None:
     build(a.out, a.embedder, a.k, a.base, deepset_split=a.deepset_split, class_weight=a.class_weight,
           calibrate_recall=a.calibrate_recall, extra_sources=a.extra_sources, mode=a.mode, veto_gap=a.veto_gap,
           boost_gap=a.boost_gap, veto_cap=a.veto_cap, boost_floor=a.boost_floor, no_veto=a.no_veto,
-          no_boost=a.no_boost)
+          no_boost=a.no_boost, signal=a.signal, probe_c=a.probe_c)
 
 
 if __name__ == "__main__":

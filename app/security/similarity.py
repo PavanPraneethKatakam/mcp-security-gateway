@@ -93,6 +93,31 @@ class SimilarityBank:
         )
 
 
+class LinearProbe:
+    """A linear classifier on the frozen sentence embeddings; its logit ``E @ w + b`` is the override margin."""
+
+    def __init__(self, weights: np.ndarray, bias: float) -> None:
+        self.weights = np.asarray(weights, dtype=np.float32).reshape(-1)
+        self.bias = float(bias)
+
+    @classmethod
+    def load(cls, path: Path) -> LinearProbe:
+        with np.load(Path(path), allow_pickle=False) as data:
+            return cls(data["weights"], float(data["bias"].reshape(-1)[0]))
+
+    def save(self, path: Path) -> None:
+        np.savez_compressed(
+            Path(path), weights=self.weights.astype(np.float32), bias=np.array([self.bias], dtype=np.float32)
+        )
+
+    def logits(self, E: np.ndarray) -> np.ndarray:
+        """``(n,)`` float32 logits of ``(n, d)`` embeddings."""
+        q = np.asarray(E, dtype=np.float32)
+        if q.ndim != 2 or q.shape[1] != self.weights.shape[0]:
+            raise ValueError(f"embeddings must be (n, {self.weights.shape[0]})")
+        return (q @ self.weights + np.float32(self.bias)).astype(np.float32)
+
+
 def fusion_features(p_ml: Sequence[float], sims: np.ndarray) -> np.ndarray:
     """``(n, 3)``: [logit(p), attack similarity, benign similarity]."""
     p = np.clip(np.asarray(p_ml, dtype=np.float64), _EPS, 1.0 - _EPS)
