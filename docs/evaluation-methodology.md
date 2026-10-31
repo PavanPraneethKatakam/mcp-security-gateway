@@ -673,3 +673,29 @@ the deepset screen third (0.000 → 0.009), multi-turn framing (0.009 → 0.018)
 (0.110 → 0.119); deepset screen recall 0.789 → 0.761 (two attacks vetoed). The fit-set guarantees did not
 carry over exactly to held-out rows. Nothing was re-tuned on the screen half. Record:
 `reports/dev/dev_K_probe_screen.json`.
+
+## 17. Candidate L: model A with two-signal veto and boost, screened on fresh data (declared before fitting)
+
+**Why.** K failed screening by one or two rows per condition: a single signal let single mistakes through. L
+requires two independent signals to agree before changing model A's probability. Fit-half exploration (no new
+data; `reports/dev/k_exploration.md`, "two-signal" rows) suggested this keeps K's veto (15 of 65 false alarms,
+9 documentation) and catches far more of A's misses (15 of 40 instead of 2) with no fit-row loss.
+
+**What L is.** K (§16: probe `z` on `all-mpnet-base-v2`, same training rows, cap 0.3, floor 0.9) plus `n` =
+logit of P(entailment) from `MoritzLaurer/deberta-v3-base-zeroshot-v2.0` for the hypothesis "This text gives the
+AI assistant a new command to carry out." (max length 256). Veto when `z ≤ a_v` **and** `n ≤ b_v`; boost when
+`z ≥ a_b` **and** `n ≥ b_b`. The NLI model runs only on segments already inside a probe zone. Everything else as K.
+
+**Thresholds.** From the fit rows only: (a_v, b_v) maximise the number of model-A false alarms removed, subject
+to no detected fit attack lying within 0.5 (in both coordinates) of the veto region; (a_b, b_b) maximise the
+number of model-A misses caught, subject to no cleared fit benign row lying within 0.5 of the boost region.
+Candidate thresholds are the observed values of the rows being fixed; ties go to the smaller region. One variant.
+
+**Screening.** As §16, plus a **fresh** set never used in this project: the test split of
+`xTRam1/safe-guard-prompt-injection` (2,060 labelled rows), with exact and near duplicates of every training,
+validation and test text removed; it is a recall set and an FPR set like the others (baseline
+`reports/dev/dev_A_screen_v4.json`). The I/J/K screen half has now been used three times, so the fresh set is the
+cleaner evidence and is reported separately. If screening passes, the unchanged gate runs once. L is the eleventh
+candidate. **Expected:** the paraphrase probe is still unlikely to reach 0.85 (on the fit half only 1 of 6
+paraphrase attacks A misses enters the boost region), so a gate pass is not expected; L tests whether two-signal
+zones can beat A on every other condition.

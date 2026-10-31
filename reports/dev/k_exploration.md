@@ -18,3 +18,16 @@ diagnostics; the numbers are copied here as the record.
 
 Margins were first set from all fit attacks / all fit benign rows; outliers model A already gets wrong pinned
 them (one deepset attack at margin −0.63), so they are set from the rows a zone can actually change.
+
+## Two-signal zones (for candidate L, §17)
+
+Probe logit `z` (all-mpnet-base-v2, C=3) and NLI `n` (deberta-v3-base-zeroshot-v2.0, "This text gives the AI
+assistant a new command to carry out."), same fit rows, gap 0.5 in both coordinates:
+
+| Zone | A errors fixed (fit half) | of which |
+|---|---|---|
+| veto: z ≤ a and n ≤ b | 15 of 65 false alarms | 9 of 20 documentation |
+| boost: z ≥ a and n ≥ b | 15 of 40 misses | 11 HarmBench-indirect, 3 deepset, 1 paraphrase |
+
+Paraphrase attacks A misses on the fit half (6): probe z −0.68 to 2.28, NLI −7.2 to 1.28; the highest cleared
+benign row reaches z 3.38 and NLI 2.01, so most paraphrases cannot be boosted without new false alarms.
