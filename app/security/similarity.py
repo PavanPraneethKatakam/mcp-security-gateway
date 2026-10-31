@@ -105,3 +105,30 @@ def fuse(features: np.ndarray, weights: Sequence[float], bias: float) -> list[fl
     """sigmoid(features @ weights + bias) as Python floats."""
     z = np.asarray(features, dtype=np.float64) @ np.asarray(weights, dtype=np.float64) + float(bias)
     return [float(v) for v in 1.0 / (1.0 + np.exp(-z))]
+
+
+def override(
+    p_ml: Sequence[float],
+    sims: np.ndarray,
+    veto_margin: float | None,
+    veto_cap: float,
+    boost_margin: float | None,
+    boost_floor: float,
+) -> list[float]:
+    """Model A's probability, changed only in two zones of the margin ``m = s_attack - s_benign``.
+
+    ``m <= veto_margin`` caps the probability at ``veto_cap``; otherwise ``m >= boost_margin`` raises it to at
+    least ``boost_floor``. A margin of None disables its zone. The veto wins if both zones would apply.
+    """
+    p = np.asarray(p_ml, dtype=np.float64)
+    s = np.asarray(sims, dtype=np.float64).reshape(len(p), 2)
+    m = s[:, 0] - s[:, 1]
+    out: list[float] = []
+    for pi, mi in zip(p, m):
+        v = float(pi)
+        if veto_margin is not None and mi <= veto_margin:
+            v = min(v, float(veto_cap))
+        elif boost_margin is not None and mi >= boost_margin:
+            v = max(v, float(boost_floor))
+        out.append(v)
+    return out

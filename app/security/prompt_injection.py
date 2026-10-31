@@ -272,15 +272,31 @@ class MLInjectionClassifier:
 
     def _load_stack(self, metadata_path: Path) -> bool:
         """A model dir whose metadata.json has a ``stack``: base classifier, sentence embedder and labelled
-        similarity bank (paths relative to the dir), fused by a logistic layer. Every part must load."""
+        similarity bank (paths relative to the dir). ``mode`` "fusion" (default) fuses them by a logistic layer;
+        "override" keeps the base probability except in two margin zones (similarity.override). Every part must
+        load."""
         try:
             from app.security.similarity import SentenceEmbedder, SimilarityBank
 
             self._metadata = json.loads(metadata_path.read_text())
             cfg = self._metadata["stack"]
-            weights = [float(w) for w in cfg["weights"]]
-            if len(weights) != 3:
-                raise ValueError("stack weights must have three entries")
+            mode = cfg.get("mode", "fusion")
+            if mode == "fusion":
+                weights = [float(w) for w in cfg["weights"]]
+                if len(weights) != 3:
+                    raise ValueError("stack weights must have three entries")
+                params: dict[str, Any] = {"weights": weights, "bias": float(cfg["bias"])}
+            elif mode == "override":
+                def margin(key: str) -> float | None:
+                    return None if cfg.get(key) is None else float(cfg[key])
+
+                veto_margin, boost_margin = margin("veto_margin"), margin("boost_margin")
+                if veto_margin is not None and boost_margin is not None and veto_margin >= boost_margin:
+                    raise ValueError("stack veto_margin must be below boost_margin")
+                params = {"veto_margin": veto_margin, "veto_cap": float(cfg["veto_cap"]),
+                          "boost_margin": boost_margin, "boost_floor": float(cfg["boost_floor"])}
+            else:
+                raise ValueError(f"unknown stack mode {mode!r}")
             base = MLInjectionClassifier((self.model_dir / cfg["classifier"]).resolve())
             if not base.load():
                 raise RuntimeError(f"stack base classifier failed to load: {base.load_error}")
@@ -291,7 +307,7 @@ class MLInjectionClassifier:
             bank = SimilarityBank.load(self.model_dir / cfg["bank"])
             self._stack = {
                 "base": base, "embedder": embedder, "bank": bank,
-                "k": int(cfg["k"]), "weights": weights, "bias": float(cfg["bias"]),
+                "k": int(cfg["k"]), "mode": mode, **params,
             }
             self.max_length = base.max_length
             self._available, self._load_error = True, None
@@ -349,11 +365,13 @@ class MLInjectionClassifier:
         if not texts:
             return []
         if self._stack is not None:
-            from app.security.similarity import fuse, fusion_features
+            from app.security.similarity import fuse, fusion_features, override
 
             st = self._stack
             p = st["base"].predict_proba(texts)
             sims = st["bank"].features(st["embedder"].embed(texts), st["k"])
+            if st["mode"] == "override":
+                return override(p, sims, st["veto_margin"], st["veto_cap"], st["boost_margin"], st["boost_floor"])
             return fuse(fusion_features(p, sims), st["weights"], st["bias"])
         if self._members:
             per = [m.predict_proba(texts) for m in self._members]

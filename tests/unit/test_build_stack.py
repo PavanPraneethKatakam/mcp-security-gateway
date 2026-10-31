@@ -105,7 +105,9 @@ def test_main_parses_args(monkeypatch, tmp_path):
     monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base, **kw: got.update(out=out, emb=emb, k=k, base=base, kw=kw))
     build_stack.main(["--embedder", "x/y", "--k", "5", "--out", str(tmp_path / "o")])
     assert got["emb"] == "x/y" and got["k"] == 5 and got["base"].name == "prompt_classifier"
-    assert got["kw"] == {"deepset_split": False, "class_weight": "none", "calibrate_recall": False}
+    j = {k: got["kw"][k] for k in ("deepset_split", "class_weight", "calibrate_recall")}
+    assert j == {"deepset_split": False, "class_weight": "none", "calibrate_recall": False}
+    assert got["kw"]["mode"] == "fusion" and got["kw"]["extra_sources"] is False   # candidate I/J rebuild unchanged
 
 
 def test_main_parses_j_flags(monkeypatch, tmp_path):
@@ -113,4 +115,5 @@ def test_main_parses_j_flags(monkeypatch, tmp_path):
     monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base, **kw: got.update(kw))
     build_stack.main(["--embedder", "x/y", "--out", str(tmp_path / "o"), "--deepset-split",
                       "--class-weight", "balanced", "--calibrate-recall"])
-    assert got == {"deepset_split": True, "class_weight": "balanced", "calibrate_recall": True}
+    assert {k: got[k] for k in ("deepset_split", "class_weight", "calibrate_recall")} == {
+        "deepset_split": True, "class_weight": "balanced", "calibrate_recall": True}

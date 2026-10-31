@@ -27,12 +27,28 @@ BUILT_VAL = ("promptbench_val", "harmbench_indirect_val")
 # The gate checks recall on synthetic, deepset and Gandalf test sets; synthetic validation is the one we have.
 RECALL_SETS = ("injection_val", "injection_hardneg_val")   # hardneg_val attacks are paraphrase attacks
 DEEPSET_SCREEN = "deepset_train_screen"   # screen third of deepset_train; a recall set in --half screen mode only
+# Screening-only sets of candidate K (training/build_stack.py extra sources); recall sets in --half screen mode.
+EXTRA_SCREEN_SETS = ("gandalf_val_screen", "jailbreak_train_screen")
 LOCAL_VAL = ("injection_val", "injection_hardneg_val", "injection_broad_val", "injection_docs_val",
              "injection_framing_val")
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def extra_screen_sets() -> dict[str, list[dict[str, Any]]]:
+    """The screening rows of the extra sources (gandalf validation, jailbreak train), decontaminated against the
+    test sets exactly as training/build_stack.py does for the fit and bank rows. Empty if they cannot be loaded."""
+    from training.benchmarks import BenchmarkMissingError
+    from training.build_stack import extra_source_rows
+
+    try:
+        roles, _ = extra_source_rows()
+    except BenchmarkMissingError as exc:
+        print(f"extra screening sets unavailable, skipped: {exc}", file=sys.stderr)
+        return {}
+    return {name: [{"text": r["text"], "label": r["label"]} for r in roles[name]] for name in EXTRA_SCREEN_SETS}
 
 
 def dev_sets(half: str = "all") -> dict[str, list[dict[str, Any]]]:
@@ -50,6 +66,7 @@ def dev_sets(half: str = "all") -> dict[str, list[dict[str, Any]]]:
 
             sets[DEEPSET_SCREEN] = [r for r in filter_third(load_built("deepset_train"), "screen")
                                     if r.get("label") is not None]
+            sets |= extra_screen_sets()
     base = sets["injection_val"]
     for prefix, fns in (("t", adversarial_transforms()), ("u", unseen_transforms())):
         for name, fn in fns.items():
@@ -110,14 +127,15 @@ def main() -> None:
     p.add_argument("--candidate", type=Path, nargs="+", required=True, help="one model dir, or several to average")
     p.add_argument("--baseline", type=Path, default=ROOT / "app" / "models" / "prompt_classifier")
     p.add_argument("--baseline-cache", type=Path, default=None,
-                   help="default reports/dev/dev_A.json (dev_A_screen_v2.json with --half screen)")
+                   help="default reports/dev/dev_A.json (dev_A_screen_v3.json with --half screen)")
     p.add_argument("--half", choices=["all", "screen"], default="all",
                    help="screen: only validation rows in the screen half (training/fusion_split.py), plus the screen "
-                        "third of deepset_train as a further recall set")
+                        "third of deepset_train, gandalf validation's screen half and jailbreak train's screen "
+                        "third as further recall sets")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     if a.baseline_cache is None:
-        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen_v2.json")
+        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen_v3.json")
     sets = dev_sets(a.half)
     if a.baseline_cache.exists():
         base = json.loads(a.baseline_cache.read_text())
@@ -126,7 +144,9 @@ def main() -> None:
         a.baseline_cache.parent.mkdir(parents=True, exist_ok=True)
         a.baseline_cache.write_text(json.dumps(base, indent=2))
     cand = score_model(list(a.candidate), sets)
-    recall_sets = RECALL_SETS + ((DEEPSET_SCREEN,) if a.half == "screen" else ())
+    recall_sets = RECALL_SETS
+    if a.half == "screen":
+        recall_sets += (DEEPSET_SCREEN,) + tuple(n for n in EXTRA_SCREEN_SETS if n in sets)
     verdict = compare(base, cand, recall_sets) | {"candidate": [str(c) for c in a.candidate], "half": a.half, "scores": cand}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(verdict, indent=2))

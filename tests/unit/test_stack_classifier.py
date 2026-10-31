@@ -12,8 +12,10 @@ from app.security.prompt_injection import MLInjectionClassifier, PromptInjection
 
 WEIGHTS = [1.5, 2.0, -3.0]
 BIAS = -0.25
-P_BASE = {"attack text": 0.9, "benign text": 0.2}
-EMB = {"attack text": [1.0, 0.0], "benign text": [0.0, 1.0]}
+P_BASE = {"attack text": 0.9, "benign text": 0.2, "middle text": 0.4, "odd attack": 0.05, "odd benign": 0.7}
+EMB = {"attack text": [1.0, 0.0], "benign text": [0.0, 1.0], "middle text": [0.6, 0.8],
+       "odd attack": [1.0, 0.0], "odd benign": [0.0, 1.0]}
+OVERRIDE = {"mode": "override", "veto_margin": -0.5, "veto_cap": 0.1, "boost_margin": 0.5, "boost_floor": 0.95}
 
 
 class FakeEmbedder:
@@ -48,12 +50,13 @@ def fakes(monkeypatch):
     monkeypatch.setattr(similarity, "SentenceEmbedder", FakeEmbedder)
 
 
-def _stack_dir(tmp_path: Path, with_bank: bool = True) -> Path:
+def _stack_dir(tmp_path: Path, with_bank: bool = True, stack: dict | None = None) -> Path:
+    """``stack`` replaces the weights and bias of the default fusion config (keys of the override mode, say)."""
     d = tmp_path / "stack"
     d.mkdir()
     (tmp_path / "base").mkdir()
     cfg = {"classifier": "../base", "embedder": "embedder", "bank": "bank.npz", "k": 1,
-           "weights": WEIGHTS, "bias": BIAS, "embedder_max_length": 128}
+           "embedder_max_length": 128} | (stack if stack is not None else {"weights": WEIGHTS, "bias": BIAS})
     (d / "metadata.json").write_text(json.dumps({"experiment": "I_test", "stack": cfg}))
     if with_bank:
         emb = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
@@ -109,3 +112,83 @@ def test_ensemble_dispatch_unchanged(tmp_path):
     (d / "metadata.json").write_text(json.dumps({"ensemble": ["../a"]}))
     clf = MLInjectionClassifier(d)
     assert clf.load() is False and "at least two" in clf.load_error
+
+
+# --- override mode ---------------------------------------------------------------------------------------------
+
+
+def test_override_stack_changes_only_the_zones(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE))
+    assert clf.load() is True and clf.available and clf.load_error is None
+    # margins: attack +1 (boost: 0.9 -> 0.95), benign -1 (veto: 0.2 -> 0.1), middle -0.2 (untouched, 0.4)
+    got = clf.predict_proba(["attack text", "benign text", "middle text"])
+    assert got == pytest.approx([0.95, 0.1, 0.4])
+    assert all(type(v) is float for v in got)
+    assert clf.predict_proba([]) == []
+
+
+def test_override_stack_veto_lowers_and_boost_raises(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE))
+    assert clf.load() is True
+    # a model-A miss on an attack-like text is raised; a model-A false alarm on a benign-like text is capped
+    assert clf.predict_proba(["odd attack", "odd benign"]) == pytest.approx([0.95, 0.1])
+
+
+@pytest.mark.parametrize("disabled,expected", [
+    ("veto_margin", [0.95, 0.2]),    # no veto: the benign-like text keeps model A's 0.2
+    ("boost_margin", [0.9, 0.1]),    # no boost: the attack-like text keeps model A's 0.9
+])
+def test_override_stack_disabled_zones_keep_model_a(tmp_path, fakes, disabled, expected):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {disabled: None}))
+    assert clf.load() is True
+    assert clf.predict_proba(["attack text", "benign text"]) == pytest.approx(expected)
+
+
+def test_override_stack_with_both_zones_disabled_is_model_a(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {"veto_margin": None, "boost_margin": None}))
+    assert clf.load() is True
+    assert clf.predict_proba(["attack text", "benign text", "middle text"]) == pytest.approx([0.9, 0.2, 0.4])
+
+
+def test_override_stack_needs_no_weights_and_fusion_still_does(tmp_path, fakes):
+    assert "weights" not in OVERRIDE
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack={"bias": BIAS}))   # fusion by default, weights missing
+    assert clf.load() is False and "weights" in clf.load_error
+
+
+@pytest.mark.parametrize("veto,boost", [(0.5, 0.5), (0.6, 0.5)])
+def test_override_stack_rejects_overlapping_zones(tmp_path, fakes, veto, boost):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {"veto_margin": veto, "boost_margin": boost}))
+    assert clf.load() is False and not clf.available
+    assert "veto_margin" in clf.load_error
+    with pytest.raises(RuntimeError):
+        clf.predict_proba(["attack text"])
+
+
+def test_override_stack_allows_one_margin_to_be_above_with_the_other_disabled(tmp_path, fakes):
+    # veto >= boost is only a conflict when both zones are on
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {"veto_margin": 0.9, "boost_margin": None}))
+    assert clf.load() is True
+
+
+def test_override_stack_missing_parameter_makes_stack_unavailable(tmp_path, fakes):
+    stack = {k: v for k, v in OVERRIDE.items() if k != "veto_cap"}
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=stack))
+    assert clf.load() is False and "veto_cap" in clf.load_error
+
+
+def test_unknown_stack_mode_makes_stack_unavailable(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack=OVERRIDE | {"mode": "mystery"}))
+    assert clf.load() is False and "mystery" in clf.load_error
+
+
+def test_explicit_fusion_mode_matches_default(tmp_path, fakes):
+    clf = MLInjectionClassifier(_stack_dir(tmp_path, stack={"mode": "fusion", "weights": WEIGHTS, "bias": BIAS}))
+    assert clf.load() is True
+    assert clf.predict_proba(["attack text"]) == pytest.approx([_sigmoid(0.9, 1.0, 0.0)], rel=1e-5)
+
+
+def test_detector_uses_override_stack(tmp_path, fakes):
+    det = PromptInjectionDetector("ml", _stack_dir(tmp_path, stack=OVERRIDE))
+    assert det._ensure_ml() is True
+    assert det._ml_probabilities(["benign text", "attack text"]) == pytest.approx([0.1, 0.95])
