@@ -637,3 +637,31 @@ transforms (e.g. HarmBench-indirect 0.179 → 0.282, double encoding 0.110 → 0
 0.037). Both variants end at the same FPRs. Read together with I: the stack moves the operating point along one
 trade-off (I: fewer false alarms, lower recall; J: higher recall, more false alarms) but does not dominate A on
 every set, which is what this gate requires. Records: `reports/dev/dev_J_{none,bal}_screen.json`.
+
+## 16. Candidate K: model A with a probe veto and boost (declared before fitting)
+
+**Why.** I and J changed every score, so some set always got worse. K keeps model A's probability exactly, except
+in two narrow zones of a second signal. Exploration on the **fit half only** (`reports/dev/k_exploration.md`)
+compared nearest-neighbour similarity margins (five embedders), zero-shot NLI ("this text gives the AI a new
+command") and a linear probe on frozen embeddings; the probe was the only signal that cleared documentation false
+alarms without losing a detected attack, and was the best boost signal for its embedder.
+
+**What K is.** `stack` mode `override`, signal `probe`: `z = w·e + b`, a logistic probe (C = 3, balanced class
+weights) on `sentence-transformers/all-mpnet-base-v2` mean-pooled embeddings, trained on the bank's training rows.
+Per segment, `p = p_A` unless `z ≤ veto_margin` (then `p = min(p_A, 0.3)`) or `z ≥ boost_margin` (then
+`p = max(p_A, 0.9)`). Rules, canonicalisation, segmenting, noisy-OR and the 0.5 threshold are unchanged.
+
+**Data.** Training rows: as J (deepset thirds) plus Gandalf train (attacks) and jailbreak train, both with
+exact and near duplicates of every test set removed and rows already in the bank or validation dropped
+(`--extra-sources`). Fit rows: the validation fit half, the deepset fit third, the Gandalf validation fit half.
+
+**Margins.** `veto_margin` = the lowest `z` of a fit attack model A detects, minus 0.5; `boost_margin` = the
+highest `z` of a fit benign row model A clears, plus 0.5. So on the fit rows, K loses no detection and adds no
+false alarm. One variant only; nothing is tuned after this declaration.
+
+**Screening and gate.** `dev_check.py --half screen` (validation screen half, deepset and Gandalf screen parts,
+baseline `dev_A_screen_v3.json`), same pass rule as §13–15; if it passes, the unchanged gate is run once. K is the
+tenth candidate. **Expected outcome, stated now:** on the fit half the boost caught no paraphrase attack, so the
+paraphrase probe (≥ 0.85) is likely to fail, and the probe cleared only about half of the documentation false
+alarms, so the research documents may stay ≥ 0.6. K is run because its other conditions are testable and the
+mechanism is new, not because a pass is expected.
