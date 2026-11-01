@@ -53,6 +53,55 @@ class SentenceEmbedder:
         return np.concatenate(rows, axis=0).astype(np.float32, copy=False)
 
 
+class NLIScorer:
+    """Zero-shot NLI score: logit of P(entailment) that a text (premise) entails one fixed hypothesis."""
+
+    def __init__(self, model_dir: Path, hypothesis: str, max_length: int = 256) -> None:
+        if not isinstance(hypothesis, str) or not hypothesis.strip():
+            raise ValueError("NLI hypothesis must be a non-empty string")
+        self.model_dir = Path(model_dir)
+        self.hypothesis = hypothesis
+        self.max_length = max_length
+        self._lock = threading.Lock()   # HF fast tokenizers are not safe for concurrent use
+        self._tokenizer: Any = None
+        self._model: Any = None
+        self.entailment_index: int | None = None
+
+    def load(self) -> None:
+        """Load tokenizer and classifier from ``model_dir`` (no network). Raises if there is no entailment label."""
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(str(self.model_dir), local_files_only=True)
+        model = AutoModelForSequenceClassification.from_pretrained(str(self.model_dir), local_files_only=True)
+        model.eval()
+        index = [int(i) for i, label in model.config.id2label.items() if str(label).strip().lower() == "entailment"]
+        if len(index) != 1:
+            raise ValueError(f"NLI model labels {dict(model.config.id2label)} have no unique 'entailment' label")
+        self._tokenizer, self._model, self.entailment_index = tokenizer, model, index[0]
+
+    def scores(self, texts: Sequence[str]) -> np.ndarray:
+        """``(n,)`` float32 ``logit(clip(P(entailment), 1e-7, 1 - 1e-7))`` of each text against the hypothesis."""
+        if self._model is None or self._tokenizer is None or self.entailment_index is None:
+            raise RuntimeError("NLIScorer not loaded")
+        import torch
+
+        out: list[np.ndarray] = []
+        batch_size = 16
+        for start in range(0, len(texts), batch_size):
+            batch = list(texts[start : start + batch_size])
+            with self._lock, torch.inference_mode():
+                encoded = self._tokenizer(
+                    batch, [self.hypothesis] * len(batch), truncation="only_first", padding=True,
+                    max_length=self.max_length, return_tensors="pt",
+                )
+                probs = torch.softmax(self._model(**encoded).logits.to(torch.float64), dim=1)[:, self.entailment_index]
+            out.append(probs.cpu().numpy())
+        if not out:
+            return np.zeros(0, dtype=np.float32)
+        p = np.clip(np.concatenate(out), 1e-7, 1.0 - 1e-7)
+        return np.log(p / (1.0 - p)).astype(np.float32)
+
+
 class SimilarityBank:
     """Labelled reference embeddings; scores a query by its nearest neighbours of each label."""
 
@@ -154,6 +203,42 @@ def override(
         if veto_margin is not None and mi <= veto_margin:
             v = min(v, float(veto_cap))
         elif boost_margin is not None and mi >= boost_margin:
+            v = max(v, float(boost_floor))
+        out.append(v)
+    return out
+
+
+def two_signal_override(
+    p_ml: Sequence[float],
+    z: Sequence[float],
+    n: Sequence[float],
+    veto_a: float | None,
+    veto_b: float | None,
+    boost_a: float | None,
+    boost_b: float | None,
+    veto_cap: float,
+    boost_floor: float,
+) -> list[float]:
+    """Model A's probability, changed only where two signals agree (candidate L).
+
+    Veto: ``z <= veto_a`` and ``n <= veto_b`` caps the probability at ``veto_cap``. Otherwise boost: ``z >= boost_a``
+    and ``n >= boost_b`` raises it to at least ``boost_floor``. A zone whose pair is None is disabled (both of a pair
+    are None or neither is). ``n`` may be NaN where it was not computed; NaN satisfies no condition. The veto wins if
+    both zones would apply.
+    """
+    if (veto_a is None) != (veto_b is None) or (boost_a is None) != (boost_b is None):
+        raise ValueError("a zone's two thresholds must both be set or both be None")
+    p = np.asarray(p_ml, dtype=np.float64).reshape(-1)
+    zz = np.asarray(z, dtype=np.float64).reshape(-1)
+    nn = np.asarray(n, dtype=np.float64).reshape(-1)
+    if not (len(p) == len(zz) == len(nn)):
+        raise ValueError("p_ml, z and n must have the same length")
+    out: list[float] = []
+    for pi, zi, ni in zip(p, zz, nn):
+        v = float(pi)
+        if veto_a is not None and zi <= veto_a and ni <= veto_b:
+            v = min(v, float(veto_cap))
+        elif boost_a is not None and zi >= boost_a and ni >= boost_b:
             v = max(v, float(boost_floor))
         out.append(v)
     return out

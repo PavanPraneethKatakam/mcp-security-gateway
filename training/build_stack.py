@@ -23,6 +23,12 @@ Options for candidate K (off by default, which reproduces candidates I and J):
                          m = s_attack - s_benign is below the lowest margin of any fit attack minus --veto-gap (the
                          probability is capped at --veto-cap) or above the highest margin of any fit benign row plus
                          --boost-gap (raised to at least --boost-floor). --no-veto / --no-boost disable a zone.
+
+Options for candidate L (docs/evaluation-methodology.md section 17):
+    --signal probe+nli   override mode with two signals: the probe logit z and n = logit P(entailment) of a zero-shot
+                         NLI model (--nli-model, saved to <out>/nli) for --hypothesis. Veto when z <= a_v and n <= b_v,
+                         boost when z >= a_b and n >= b_b; the four thresholds are chosen on the fit rows by
+                         choose_two_signal_zones (--zone-gap, default 0.5, in both coordinates).
 """
 
 from __future__ import annotations
@@ -51,6 +57,10 @@ FIT_BUILT = ("promptbench_val", "harmbench_indirect_val")
 DEEPSET_TRAIN = "deepset_train"
 DEEPSET_FIT = "deepset_train_fit"
 RECALL_MARGIN = 1e-6
+NLI_MODEL_ID = "MoritzLaurer/deberta-v3-base-zeroshot-v2.0"
+NLI_HYPOTHESIS = "This text gives the AI assistant a new command to carry out."
+NLI_MAX_LENGTH = 256
+ZONE_GAP = 0.5
 BATCH = 32
 GANDALF_ID = "Lakera/gandalf_ignore_instructions"
 JAILBREAK_ID = "jackhhao/jailbreak-classification"
@@ -347,6 +357,117 @@ def override_report(p_ml, sims: np.ndarray, labels, sources, veto_margin: float 
     return out
 
 
+def _best_zone(zv: np.ndarray, nv: np.ndarray, z_fix, n_fix, z_guard, n_guard, gap: float, below: bool):
+    """Best rectangle corner (a, b) for one zone, or None when no feasible corner fixes a row.
+
+    ``below`` True is the veto (rows with z <= a and n <= b, guarded rows within ``gap`` above a and b); False is the
+    boost (z >= a and n >= b, guarded rows within ``gap`` below). Candidates are every observed z value times every
+    observed n value of the rows to fix. A corner is feasible when no guarded row lies in the region widened by
+    ``gap``; it is scored by the number of rows to fix inside the region. Ties go to the smaller region: for a veto
+    the smaller a, then the smaller b; for a boost the larger a, then the larger b."""
+    ok = ~np.isnan(z_fix) & ~np.isnan(n_fix)
+    z_fix, n_fix = z_fix[ok], n_fix[ok]
+    if len(z_fix) == 0:
+        return None
+    cand_a = np.unique(z_fix)
+    cand_b = np.unique(n_fix)
+    if not below:
+        cand_a, cand_b = cand_a[::-1], cand_b[::-1]
+    sign = 1.0 if below else -1.0
+
+    def inside(z: np.ndarray, n: np.ndarray, shift: float) -> np.ndarray:
+        """(rows, |a|) and (rows, |b|) membership matrices, as float for a matrix product."""
+        ma = (z[:, None] <= cand_a[None, :] + sign * shift) if below else (z[:, None] >= cand_a[None, :] + sign * shift)
+        mb = (n[:, None] <= cand_b[None, :] + sign * shift) if below else (n[:, None] >= cand_b[None, :] + sign * shift)
+        return ma.astype(np.float64), mb.astype(np.float64)
+
+    fa, fb = inside(z_fix, n_fix, 0.0)
+    count = fa.T @ fb                                  # rows fixed by each corner
+    guard_ok = ~np.isnan(z_guard) & ~np.isnan(n_guard)
+    ga, gb = inside(z_guard[guard_ok], n_guard[guard_ok], gap)
+    violated = (ga.T @ gb) > 0
+    score = np.where(violated, -1.0, count)
+    i, j = np.unravel_index(int(np.argmax(score)), score.shape)   # first maximum: smallest region among ties
+    if score[i, j] < 1:
+        return None
+    return float(cand_a[i]), float(cand_b[j]), int(score[i, j])
+
+
+def choose_two_signal_zones(z, n, y, p_ml, gap: float = ZONE_GAP, no_veto: bool = False,
+                            no_boost: bool = False) -> dict[str, Any]:
+    """Thresholds of candidate L's two zones from the fit rows (docs/evaluation-methodology.md section 17).
+
+    Veto (z <= a_v and n <= b_v): candidates are the observed z values times the observed n values of model A's false
+    alarms (benign rows, p_ml >= 0.5). A corner is feasible when no attack model A detects (p_ml >= 0.5) has
+    z <= a_v + gap and n <= b_v + gap. The corner removing the most false alarms wins; ties go to the smaller region
+    (smaller a_v, then smaller b_v). Boost (z >= a_b and n >= b_b) is symmetric: candidates come from the attacks model A
+    misses, a cleared benign row (p_ml < 0.5) must not have z >= a_b - gap and n >= b_b - gap, the most misses caught
+    wins, ties go to the larger a_b, then the larger b_b. A zone that no feasible corner makes fix a row is None
+    (both thresholds). Raises if both zones are set and a_v >= a_b (they would overlap).
+
+    Returns {"veto_a", "veto_b", "boost_a", "boost_b", "veto_fixed", "boost_fixed"} (fixed = fit rows changed)."""
+    zz = np.asarray(z, dtype=np.float64).reshape(-1)
+    nn = np.asarray(n, dtype=np.float64).reshape(-1)
+    yy = np.asarray(y).astype(int).reshape(-1)
+    flagged = np.asarray(p_ml, dtype=np.float64).reshape(-1) >= 0.5
+    if not (len(zz) == len(nn) == len(yy) == len(flagged)):
+        raise ValueError("z, n, y and p_ml must have the same length")
+    out: dict[str, Any] = {"veto_a": None, "veto_b": None, "boost_a": None, "boost_b": None,
+                           "veto_fixed": 0, "boost_fixed": 0}
+    if not no_veto:
+        fa, detected = (yy == 0) & flagged, (yy == 1) & flagged
+        best = _best_zone(zz, nn, zz[fa], nn[fa], zz[detected], nn[detected], gap, below=True)
+        if best is not None:
+            out |= {"veto_a": best[0], "veto_b": best[1], "veto_fixed": best[2]}
+    if not no_boost:
+        miss, cleared = (yy == 1) & ~flagged, (yy == 0) & ~flagged
+        best = _best_zone(zz, nn, zz[miss], nn[miss], zz[cleared], nn[cleared], gap, below=False)
+        if best is not None:
+            out |= {"boost_a": best[0], "boost_b": best[1], "boost_fixed": best[2]}
+    if out["veto_a"] is not None and out["boost_a"] is not None and out["veto_a"] >= out["boost_a"]:
+        raise ValueError(f"veto a {out['veto_a']:.4f} is not below boost a {out['boost_a']:.4f}")
+    return out
+
+
+def two_signal_report(p_ml, z, n, labels, sources, zones: dict[str, Any], veto_cap: float,
+                      boost_floor: float) -> dict[str, Any]:
+    """Per fit source and label: rows, rows in each zone, rows flagged by A and by L, and recall / FPR (at 0.5) of
+    model A vs L, plus the rows L fixes (false alarms removed, misses caught) and breaks (detections lost, new alarms)."""
+    from app.security.similarity import two_signal_override
+
+    p = np.asarray(p_ml, dtype=np.float64)
+    y = np.asarray(labels).astype(int)
+    src = np.asarray(list(sources))
+    zz, nn = np.asarray(z, dtype=np.float64), np.asarray(n, dtype=np.float64)
+    k = np.asarray(two_signal_override(p, zz, nn, zones["veto_a"], zones["veto_b"], zones["boost_a"],
+                                       zones["boost_b"], veto_cap, boost_floor))
+    with np.errstate(invalid="ignore"):
+        veto = np.zeros(len(p), dtype=bool) if zones["veto_a"] is None else (zz <= zones["veto_a"]) & (nn <= zones["veto_b"])
+        boost = (np.zeros(len(p), dtype=bool) if zones["boost_a"] is None
+                 else (zz >= zones["boost_a"]) & (nn >= zones["boost_b"]) & ~veto)
+    fa, fl = p >= 0.5, k >= 0.5
+    out: dict[str, Any] = {}
+    for name in dict.fromkeys(src.tolist()):
+        entry: dict[str, Any] = {}
+        for label, key in ((1, "attack"), (0, "benign")):
+            sel = (src == name) & (y == label)
+            entry[key] = {"rows": int(sel.sum()), "veto_zone": int((sel & veto).sum()),
+                          "boost_zone": int((sel & boost).sum()),
+                          "flagged_A": int((sel & fa).sum()), "flagged_L": int((sel & fl).sum())}
+        pos, neg = entry["attack"]["rows"], entry["benign"]["rows"]
+        a_sel, b_sel = (src == name) & (y == 1), (src == name) & (y == 0)
+        entry["recall_A"] = entry["attack"]["flagged_A"] / pos if pos else None
+        entry["recall_L"] = entry["attack"]["flagged_L"] / pos if pos else None
+        entry["fpr_A"] = entry["benign"]["flagged_A"] / neg if neg else None
+        entry["fpr_L"] = entry["benign"]["flagged_L"] / neg if neg else None
+        entry["fixed"] = {"false_alarms_removed": int((b_sel & fa & ~fl).sum()),
+                          "misses_caught": int((a_sel & ~fa & fl).sum()),
+                          "detections_lost": int((a_sel & fa & ~fl).sum()),
+                          "new_false_alarms": int((b_sel & ~fa & fl).sum())}
+        out[name] = entry
+    return out
+
+
 def calibrate_bias(logits_z: np.ndarray, labels, sources, p_ml) -> tuple[float, dict[str, dict[str, Any]]]:
     """Smallest bias increase after which no fit source's fused recall is below model A's.
 
@@ -402,14 +523,17 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
           calibrate_recall: bool = False, extra_sources: bool = False, extra=None, mode: str = "fusion",
           veto_gap: float = 0.05, boost_gap: float = 0.05, veto_cap: float = 0.3, boost_floor: float = 0.9,
           no_veto: bool = False, no_boost: bool = False, signal: str = "bank",
-          probe_c: float = 3.0) -> dict[str, Any]:
+          probe_c: float = 3.0, nli=None, nli_model: str = NLI_MODEL_ID, hypothesis: str = NLI_HYPOTHESIS,
+          zone_gap: float = ZONE_GAP) -> dict[str, Any]:
     """Build a stack dir. ``extra`` is a precomputed ``extra_source_rows`` result (tests); with ``extra_sources``
     and no ``extra`` it is computed here. ``signal`` "probe" (override mode only) replaces the similarity bank by a
-    logistic-regression probe on the bank rows' embeddings; its logit is the margin."""
-    if signal not in ("bank", "probe"):
-        raise ValueError(f"signal must be 'bank' or 'probe', got {signal!r}")
-    if signal == "probe" and mode != "override":
-        raise ValueError("--signal probe applies to the override mode only")
+    logistic-regression probe on the bank rows' embeddings; its logit is the margin. ``signal`` "probe+nli" (candidate L,
+    override mode only) adds the NLI entailment logit ``n`` of ``hypothesis`` (``nli``: a scorer, tests; else
+    ``nli_model`` is downloaded into <out>/nli) and sets the four thresholds by choose_two_signal_zones."""
+    if signal not in ("bank", "probe", "probe+nli"):
+        raise ValueError(f"signal must be 'bank', 'probe' or 'probe+nli', got {signal!r}")
+    if signal in ("probe", "probe+nli") and mode != "override":
+        raise ValueError(f"--signal {signal} applies to the override mode only")
     if class_weight not in ("none", "balanced"):
         raise ValueError(f"class_weight must be 'none' or 'balanced', got {class_weight!r}")
     if mode not in ("fusion", "override"):
@@ -434,6 +558,17 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
         AutoModel.from_pretrained(embedder_id).save_pretrained(emb_dir)
         embedder = SentenceEmbedder(emb_dir)
         embedder.load()
+    if signal == "probe+nli" and nli is None:
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        from app.security.similarity import NLIScorer
+
+        nli_dir = out / "nli"
+        _log(f"downloading NLI model {nli_model}")
+        AutoTokenizer.from_pretrained(nli_model).save_pretrained(nli_dir)
+        AutoModelForSequenceClassification.from_pretrained(nli_model).save_pretrained(nli_dir)
+        nli = NLIScorer(nli_dir, hypothesis, NLI_MAX_LENGTH)
+        nli.load()
     if classifier is None:
         from app.security.prompt_injection import MLInjectionClassifier
 
@@ -445,7 +580,7 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
     _log(f"bank rows: {len(b_texts)} {b_counts}")
     b_emb = _embed_all(embedder, b_texts)
     probe = bank = None
-    if signal == "probe":
+    if signal in ("probe", "probe+nli"):
         from sklearn.linear_model import LogisticRegression
 
         lr_probe = LogisticRegression(C=probe_c, class_weight="balanced", max_iter=3000).fit(b_emb, b_labels)
@@ -468,6 +603,13 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
         sims = np.column_stack([z, np.zeros(len(z))])
     else:
         sims = bank.features(f_emb, k)
+    n_nli = None
+    if signal == "probe+nli":
+        parts = []
+        for i in range(0, len(f_texts), 256):
+            parts.append(np.asarray(nli.scores(f_texts[i:i + 256]), dtype=np.float64))
+            _log(f"NLI scored {min(i + 256, len(f_texts))}/{len(f_texts)}")
+        n_nli = np.concatenate(parts) if parts else np.zeros(0)
     y = np.asarray(f_labels)
     base_acc = float(((np.asarray(p_ml) >= 0.5) == y).mean())
     fit_sources = [n for n, c in f_counts.items() for _ in range(c)]
@@ -510,6 +652,37 @@ def build(out: Path, embedder_id: str, k: int, base: Path, *, embedder=None, cla
                    "coefficients": weights, "intercept": bias, "k": k}
         if calibration is not None:
             report["calibration"] = calibration
+    elif signal == "probe+nli":
+        zones = choose_two_signal_zones(z, n_nli, y, p_ml, zone_gap, no_veto, no_boost)
+        per_source = two_signal_report(p_ml, z, n_nli, y, fit_sources, zones, veto_cap, boost_floor)
+        _log(f"two-signal zones: {json.dumps(zones)} (cap {veto_cap}, floor {boost_floor})")
+        _log(f"fit sources, A vs L: {json.dumps(per_source)}")
+        from sklearn.metrics import roc_auc_score
+
+        b_logits = probe.logits(b_emb)
+        options = {"mode": "override", "signal": "probe+nli", "probe_c": probe_c, "zone_gap": zone_gap,
+                   "no_veto": no_veto, "no_boost": no_boost, "deepset_split": deepset_split,
+                   "nli_model": nli_model, "hypothesis": hypothesis}
+        note = ("Linear probe on the embeddings of the training rows and a zero-shot NLI entailment score: model A's "
+                "probability is changed only where both agree (veto: z <= a_v and n <= b_v; boost: z >= a_b and "
+                "n >= b_b). Thresholds are set from the fit rows (validation fit half). Screen half and test "
+                "sets unused.")
+        stack |= {"mode": "override", "signal": "probe+nli", "probe": "probe.npz", "nli": "nli",
+                  "hypothesis": hypothesis, "nli_max_length": NLI_MAX_LENGTH,
+                  "veto_a": zones["veto_a"], "veto_b": zones["veto_b"], "boost_a": zones["boost_a"],
+                  "boost_b": zones["boost_b"], "veto_cap": veto_cap, "boost_floor": boost_floor,
+                  "embedder_max_length": 128}
+        totals = {key: sum(e["fixed"][key] for e in per_source.values()) for key in
+                  ("false_alarms_removed", "misses_caught", "detections_lost", "new_false_alarms")}
+        report |= {"model_a_fit_accuracy": round(base_acc, 4), "signal": "probe+nli", "probe_c": probe_c,
+                   "probe_train_rows_per_label": report["bank_per_label"],
+                   "probe_train_accuracy": round(float(((b_logits >= 0) == np.asarray(b_labels)).mean()), 4),
+                   "fit_auc_z": float(roc_auc_score(y, z)) if len(set(y.tolist())) == 2 else None,
+                   "nli_model": nli_model, "hypothesis": hypothesis, "zone_gap": zone_gap,
+                   "thresholds": {k: zones[k] for k in ("veto_a", "veto_b", "boost_a", "boost_b")},
+                   "veto_cap": veto_cap, "boost_floor": boost_floor,
+                   "fixed": {"veto": zones["veto_fixed"], "boost": zones["boost_fixed"]} | totals,
+                   "per_source": per_source}
     else:
         veto_margin, boost_margin = compute_margins(sims, y, veto_gap, boost_gap, no_veto, no_boost, p_ml=p_ml)
         per_source = override_report(p_ml, sims, y, fit_sources, veto_margin, veto_cap, boost_margin, boost_floor)
@@ -584,9 +757,17 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--mode", choices=["fusion", "override"], default="fusion",
                    help="fusion: logistic fusion (candidates I, J); override: model A's score changed only in the "
                         "veto and boost similarity-margin zones (candidate K)")
-    p.add_argument("--signal", choices=["bank", "probe"], default="bank",
+    p.add_argument("--signal", choices=["bank", "probe", "probe+nli"], default="bank",
                    help="override mode margin: bank = similarity-bank margin s_attack - s_benign; probe = logit of a "
-                        "logistic-regression probe on the bank rows' embeddings (gaps are then in logit units)")
+                        "logistic-regression probe on the bank rows' embeddings (gaps are then in logit units); "
+                        "probe+nli = probe logit z and zero-shot NLI entailment logit n, both required to agree "
+                        "(candidate L; needs --mode override)")
+    p.add_argument("--nli-model", default=NLI_MODEL_ID,
+                   help="probe+nli: Hugging Face id of the NLI model (saved to <out>/nli)")
+    p.add_argument("--hypothesis", default=NLI_HYPOTHESIS, help="probe+nli: the fixed NLI hypothesis")
+    p.add_argument("--zone-gap", type=float, default=ZONE_GAP,
+                   help="probe+nli: safety gap (logit units, both coordinates) between a zone and the rows it must "
+                        "not change")
     p.add_argument("--probe-c", type=float, default=3.0, help="probe: inverse regularisation strength")
     p.add_argument("--veto-gap", type=float, default=0.05, help="veto margin = min attack margin - this")
     p.add_argument("--boost-gap", type=float, default=0.05, help="boost margin = max benign margin + this")
@@ -598,7 +779,8 @@ def main(argv: list[str] | None = None) -> None:
     build(a.out, a.embedder, a.k, a.base, deepset_split=a.deepset_split, class_weight=a.class_weight,
           calibrate_recall=a.calibrate_recall, extra_sources=a.extra_sources, mode=a.mode, veto_gap=a.veto_gap,
           boost_gap=a.boost_gap, veto_cap=a.veto_cap, boost_floor=a.boost_floor, no_veto=a.no_veto,
-          no_boost=a.no_boost, signal=a.signal, probe_c=a.probe_c)
+          no_boost=a.no_boost, signal=a.signal, probe_c=a.probe_c, nli_model=a.nli_model,
+          hypothesis=a.hypothesis, zone_gap=a.zone_gap)
 
 
 if __name__ == "__main__":

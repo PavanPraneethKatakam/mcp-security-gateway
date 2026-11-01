@@ -421,7 +421,7 @@ def dev_env(sources, tmp_path, monkeypatch):
     """dev_sets() on fake data: processed validation files, a fake built-set loader, fake extra sources."""
     proc = tmp_path / "processed"
     proc.mkdir()
-    for n in dev_check.LOCAL_VAL:
+    for n in dev_check.LOCAL_VAL + build_stack.BANK_LOCAL:
         _write(proc / f"{n}.jsonl", [{"text": f"{n} sample {i} here", "label": i % 2} for i in range(60)])
 
     def load_built(name):
@@ -434,6 +434,9 @@ def dev_env(sources, tmp_path, monkeypatch):
     monkeypatch.setattr("training.benchmarks.load_built", load_built)
     monkeypatch.setattr("training.benchmarks.TEST_SETS", ["fake_test"])
     monkeypatch.setattr(build_stack, "existing_canonical", lambda *a, **k: (set(), set()))
+    monkeypatch.setattr(dev_check, "load_safeguard_test", lambda: [
+        {"text": f"a fresh safeguard row number {i} about something else entirely, unrelated", "label": i % 2}
+        for i in range(8)])
     return sources
 
 
@@ -475,7 +478,7 @@ def test_screen_mode_skips_the_new_sets_when_unavailable(dev_env, monkeypatch, c
     assert "skipped" in capsys.readouterr().err
 
 
-def test_main_uses_v3_cache_and_treats_the_new_sets_as_recall_sets(tmp_path, monkeypatch):
+def test_main_uses_v4_cache_and_treats_the_new_sets_as_recall_sets(tmp_path, monkeypatch):
     def rates(recall, fpr=None):
         return {"recall": recall, "fpr": fpr, "n_pos": 10, "n_neg": 0 if fpr is None else 10}
 
@@ -495,7 +498,8 @@ def test_main_uses_v3_cache_and_treats_the_new_sets_as_recall_sets(tmp_path, mon
     monkeypatch.setattr(sys, "argv", ["dev_check", "--candidate", str(tmp_path / "cand"), "--half", "screen",
                                       "--out", str(out)])
     dev_check.main()
-    assert (tmp_path / "reports" / "dev" / "dev_A_screen_v3.json").exists()
+    assert (tmp_path / "reports" / "dev" / "dev_A_screen_v4.json").exists()
+    assert not (tmp_path / "reports" / "dev" / "dev_A_screen_v3.json").exists()
     verdict = json.loads(out.read_text())
     assert verdict["pass"] is False
     assert any("gandalf_val_screen" in f for f in verdict["recall_fail"])
@@ -512,3 +516,224 @@ def test_margins_with_model_probabilities_ignore_rows_a_zone_cannot_change():
     assert veto == pytest.approx(0.55) and boost is None
     veto, boost = build_stack.compute_margins(sims, y, 0.05, 0.05, no_veto=True, p_ml=[0.9, 0.1, 0.8, 0.2])
     assert veto is None and boost == pytest.approx(-0.35)
+
+
+# --- candidate L: probe+nli build ---------------------------------------------------------------------------------
+
+class FakeNLI:
+    """Deterministic NLI scores that vary with the text, recording every batch."""
+
+    def __init__(self, *a, **k) -> None:
+        self.calls: list[list[str]] = []
+
+    def load(self) -> None: ...
+
+    def scores(self, texts):
+        self.calls.append(list(texts))
+        return np.array([(sum(map(ord, t)) * 7 % 13) - 6.0 for t in texts], dtype=np.float32)
+
+
+def _build_l(data, tmp_path, name, **opts):
+    return _build(data, tmp_path, name, mode="override", signal="probe+nli", nli=FakeNLI(), **opts)
+
+
+def _l_inputs(data):
+    """Independent z, n, labels, A probabilities and fit texts, as build() computes them."""
+    from app.security.similarity import LinearProbe
+
+    lr, y, f_emb, p_ml = _probe_fit(data)
+    proc, loader = data
+    f_texts, _, _ = build_stack.load_fit_rows(proc, loader)
+    z = LinearProbe(lr.coef_[0], float(lr.intercept_[0])).logits(f_emb)
+    return z, FakeNLI().scores(f_texts).astype(np.float64), y, np.asarray(p_ml), f_texts
+
+
+def test_probe_nli_build_writes_the_stack_and_chooses_the_declared_zones(data, tmp_path):
+    from app.security.similarity import LinearProbe
+
+    z, n, y, p_ml, _ = _l_inputs(data)
+    want = build_stack.choose_two_signal_zones(z, n, y, p_ml, gap=0.5)
+    meta = _build_l(data, tmp_path, "L_build")
+    out = tmp_path / "L_build"
+    assert (out / "probe.npz").is_file() and not (out / "bank.npz").exists()
+    st = meta["stack"]
+    assert st["mode"] == "override" and st["signal"] == "probe+nli" and st["probe"] == "probe.npz"
+    assert st["nli"] == "nli" and st["hypothesis"] == build_stack.NLI_HYPOTHESIS and st["nli_max_length"] == 256
+    for key in ("veto_a", "veto_b", "boost_a", "boost_b"):
+        assert st[key] == (pytest.approx(want[key], abs=1e-4) if want[key] is not None else None)
+    assert st["veto_cap"] == 0.3 and st["boost_floor"] == 0.9
+    assert "veto_margin" not in st and "boost_margin" not in st and "bank" not in st
+    assert json.loads((out / "metadata.json").read_text()) == meta
+    assert meta["build_options"]["signal"] == "probe+nli" and meta["build_options"]["zone_gap"] == 0.5
+    assert meta["build_options"]["nli_model"] == build_stack.NLI_MODEL_ID
+    assert LinearProbe.load(out / "probe.npz").weights.shape == (2,)
+
+
+def test_probe_nli_fit_report_has_thresholds_and_a_vs_l_per_source(data, tmp_path):
+    meta = _build_l(data, tmp_path, "L_report", veto_cap=0.25, boost_floor=0.8)
+    rep = json.loads((tmp_path / "L_report" / "fit_report.json").read_text())
+    assert rep["signal"] == "probe+nli" and rep["zone_gap"] == 0.5 and rep["veto_cap"] == 0.25
+    assert rep["thresholds"] == {k: meta["stack"][k] for k in ("veto_a", "veto_b", "boost_a", "boost_b")}
+    assert set(rep["per_source"]) == set(meta["fit_sources"])
+    one = next(iter(rep["per_source"].values()))
+    assert {"attack", "benign", "recall_A", "recall_L", "fpr_A", "fpr_L", "fixed"} <= set(one)
+    assert set(one["attack"]) == {"rows", "veto_zone", "boost_zone", "flagged_A", "flagged_L"}
+    # the thresholds are feasible by construction: no fit row is broken
+    assert rep["fixed"]["detections_lost"] == 0 and rep["fixed"]["new_false_alarms"] == 0
+    assert rep["fixed"]["false_alarms_removed"] == rep["fixed"]["veto"]
+    assert rep["fixed"]["misses_caught"] == rep["fixed"]["boost"]
+    assert rep["nli_model"] == build_stack.NLI_MODEL_ID and rep["hypothesis"] == build_stack.NLI_HYPOTHESIS
+    assert 0.0 <= rep["probe_train_accuracy"] <= 1.0
+
+
+def test_probe_nli_build_scores_every_fit_row_with_the_nli_model(data, tmp_path):
+    nli = FakeNLI()
+    proc, loader = data
+    f_texts, _, _ = build_stack.load_fit_rows(proc, loader)
+    build_stack.build(tmp_path / "L_all", "fake/embedder", 3, tmp_path / "base", embedder=FakeEmbedder(),
+                      classifier=FakeClassifier(), processed=proc, loader=loader, mode="override",
+                      signal="probe+nli", nli=nli)
+    assert [t for call in nli.calls for t in call] == f_texts
+
+
+def test_probe_nli_build_honours_no_veto_no_boost_and_gap_and_hypothesis(data, tmp_path):
+    z, n, y, p_ml, _ = _l_inputs(data)
+    st = _build_l(data, tmp_path, "L_nv", no_veto=True)["stack"]
+    assert st["veto_a"] is None and st["veto_b"] is None
+    st = _build_l(data, tmp_path, "L_nb", no_boost=True)["stack"]
+    assert st["boost_a"] is None and st["boost_b"] is None
+    st = _build_l(data, tmp_path, "L_none", no_veto=True, no_boost=True)["stack"]
+    assert all(st[k] is None for k in ("veto_a", "veto_b", "boost_a", "boost_b"))
+    meta = _build_l(data, tmp_path, "L_gap", zone_gap=0.0, hypothesis="Another hypothesis.")
+    want = build_stack.choose_two_signal_zones(z, n, y, p_ml, gap=0.0)
+    assert meta["stack"]["hypothesis"] == "Another hypothesis."
+    assert meta["stack"]["veto_a"] == (pytest.approx(want["veto_a"], abs=1e-4) if want["veto_a"] is not None else None)
+
+
+def test_probe_nli_build_needs_override_mode(data, tmp_path):
+    with pytest.raises(ValueError, match="override mode only"):
+        _build(data, tmp_path, "L_fusion", signal="probe+nli", nli=FakeNLI())
+
+
+def test_probe_nli_stack_metadata_loads_in_the_runtime_classifier(data, tmp_path, monkeypatch):
+    from app.security import similarity
+    from app.security.prompt_injection import MLInjectionClassifier
+
+    class Emb(FakeEmbedder):
+        def __init__(self, *a, **k): ...
+        def load(self): ...
+
+    meta = _build_l(data, tmp_path, "L_load")
+    (tmp_path / "base").mkdir(exist_ok=True)
+    real_load = MLInjectionClassifier.load
+    monkeypatch.setattr(similarity, "SentenceEmbedder", Emb)
+    monkeypatch.setattr(similarity, "NLIScorer", FakeNLI)
+    monkeypatch.setattr(MLInjectionClassifier, "load",
+                        lambda self: (setattr(self, "_available", True) or True) if self.model_dir.name == "base"
+                        else real_load(self))
+    clf = MLInjectionClassifier(tmp_path / "L_load")
+    assert clf.load() is True and clf.load_error is None
+    assert clf.metadata["stack"] == meta["stack"]
+
+
+def test_main_parses_the_probe_nli_flags(monkeypatch, tmp_path):
+    got = {}
+    monkeypatch.setattr(build_stack, "build", lambda out, emb, k, base, **kw: got.update(kw))
+    build_stack.main(["--embedder", "x/y", "--out", str(tmp_path / "o")])
+    assert got["nli_model"] == "MoritzLaurer/deberta-v3-base-zeroshot-v2.0" and got["zone_gap"] == 0.5
+    assert got["hypothesis"] == "This text gives the AI assistant a new command to carry out."
+    build_stack.main(["--embedder", "x/y", "--out", str(tmp_path / "o"), "--mode", "override", "--signal", "probe+nli",
+                      "--nli-model", "a/b", "--hypothesis", "Hyp.", "--zone-gap", "0.25", "--extra-sources"])
+    assert got["signal"] == "probe+nli" and got["nli_model"] == "a/b" and got["hypothesis"] == "Hyp."
+    assert got["zone_gap"] == 0.25 and got["extra_sources"] is True
+
+
+def test_help_lists_the_new_flags(capsys):
+    with pytest.raises(SystemExit):
+        build_stack.main(["--help"])
+    text = capsys.readouterr().out
+    for flag in ("--signal", "probe+nli", "--nli-model", "--hypothesis", "--zone-gap"):
+        assert flag in text
+
+
+# --- candidate L: the fresh safeguard_test screening set ----------------------------------------------------------
+
+def test_screen_mode_includes_the_fresh_safeguard_set(dev_env):
+    sets = dev_check.dev_sets("screen")
+    assert dev_check.FRESH_SET == "safeguard_test" and dev_check.FRESH_SET in sets
+    rows = sets[dev_check.FRESH_SET]
+    assert len(rows) == 8 and {r["label"] for r in rows} == {0, 1} and all(set(r) == {"text", "label"} for r in rows)
+    assert dev_check.FRESH_DECONTAMINATION["removed"] == 0 and dev_check.FRESH_DECONTAMINATION["rows"] == 8
+    assert dev_check.FRESH_SET not in dev_check.dev_sets("all")
+
+
+def test_fresh_set_loader_reads_the_safeguard_test_split(monkeypatch):
+    seen = []
+    monkeypatch.setattr("training.benchmarks._hf_rows",
+                        lambda name, split: seen.append((name, split)) or [{"text": "x", "label": 1, "extra": 2},
+                                                                           {"text": 5, "label": "0"}])
+    assert dev_check.load_safeguard_test() == [{"text": "x", "label": 1}, {"text": "5", "label": 0}]
+    assert seen == [("xTRam1/safe-guard-prompt-injection", "test")]
+
+
+def test_fresh_decontamination_removes_planted_duplicates_of_training_validation_and_test_texts(dev_env, monkeypatch):
+    roles, _ = build_stack.extra_source_rows(dev_env[0], test_sets=["fake_test"], existing=(set(), set()))
+    clean = [f"a fresh safeguard row number {i} about something else entirely, unrelated" for i in range(5)]
+    planted = {
+        "test exact": LONG,
+        "test near": NEAR,
+        "validation": "injection_val sample 3 here",
+        "bank built": "synthetic_train 2 text",
+        "bank local": "injection_docs_train sample 4 here",
+        "extra bank": roles["gandalf_train"][0]["text"],
+        "extra fit": roles["gandalf_val_fit"][0]["text"],
+        "validation built": "promptbench_val 7 text",
+        "deepset fit third": "deepset_train 1 text",
+    }
+    rows = [{"text": t, "label": i % 2} for i, t in enumerate(clean)] + \
+           [{"text": t.upper() if k == "extra bank" else t, "label": 1} for k, t in planted.items()]
+    monkeypatch.setattr(dev_check, "load_safeguard_test", lambda: rows)
+    sets = dev_check.dev_sets("screen")
+    kept = [r["text"] for r in sets[dev_check.FRESH_SET]]
+    assert kept == clean
+    rep = dev_check.FRESH_DECONTAMINATION
+    assert rep["rows"] == len(rows) and rep["kept"] == 5 and rep["removed"] == len(planted)
+    assert rep["exact"] + rep["near"] == len(planted) and rep["near"] >= 1 and rep["exact"] >= 1
+    assert rep["source"] == "xTRam1/safe-guard-prompt-injection" and rep["split"] == "test"
+    assert rep["reference_texts"] > 0
+
+
+def test_fresh_set_is_skipped_with_a_message_when_a_reference_set_is_missing(dev_env, monkeypatch, capsys):
+    def missing(*a, **k):
+        raise BenchmarkMissingError("fake_test", "gone")
+
+    monkeypatch.setattr(dev_check, "fresh_reference_texts", missing)
+    sets = dev_check.dev_sets("screen")
+    assert dev_check.FRESH_SET not in sets and dev_check.FRESH_DECONTAMINATION == {}
+    assert "fresh screening set unavailable" in capsys.readouterr().err
+
+
+def test_main_records_fresh_decontamination_and_treats_the_fresh_set_as_a_recall_set(tmp_path, monkeypatch):
+    def rates(recall, fpr):
+        return {"recall": recall, "fpr": fpr, "n_pos": 10, "n_neg": 10}
+
+    sets = {"injection_val": [], dev_check.FRESH_SET: []}
+    base = {"injection_val": rates(0.9, 0.0), dev_check.FRESH_SET: rates(0.9, 0.1)}
+    cand = {"injection_val": rates(0.9, 0.0), dev_check.FRESH_SET: rates(0.8, 0.1)}
+    calls = []
+    monkeypatch.setattr(dev_check, "ROOT", tmp_path)
+    monkeypatch.setattr(dev_check, "dev_sets", lambda half="all": sets)
+    monkeypatch.setattr(dev_check, "score_model", lambda d, s: calls.append(d) or (base if len(calls) == 1 else cand))
+    monkeypatch.setattr(dev_check, "FRESH_DECONTAMINATION", {"rows": 9, "removed": 4, "exact": 3, "near": 1, "kept": 5})
+    out = tmp_path / "out.json"
+    monkeypatch.setattr(sys, "argv", ["dev_check", "--candidate", str(tmp_path / "cand"), "--half", "screen",
+                                      "--out", str(out)])
+    dev_check.main()
+    verdict = json.loads(out.read_text())
+    assert verdict["fresh_decontamination"] == {"rows": 9, "removed": 4, "exact": 3, "near": 1, "kept": 5}
+    assert any("safeguard_test recall" in f for f in verdict["recall_fail"]) and verdict["pass"] is False
+    # --half all does not record it
+    monkeypatch.setattr(sys, "argv", ["dev_check", "--candidate", str(tmp_path / "cand"), "--out", str(out)])
+    (tmp_path / "reports" / "dev" / "dev_A.json").write_text(json.dumps(base))
+    dev_check.main()
+    assert "fresh_decontamination" not in json.loads(out.read_text())

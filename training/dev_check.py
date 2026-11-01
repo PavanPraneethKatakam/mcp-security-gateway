@@ -29,6 +29,10 @@ RECALL_SETS = ("injection_val", "injection_hardneg_val")   # hardneg_val attacks
 DEEPSET_SCREEN = "deepset_train_screen"   # screen third of deepset_train; a recall set in --half screen mode only
 # Screening-only sets of candidate K (training/build_stack.py extra sources); recall sets in --half screen mode.
 EXTRA_SCREEN_SETS = ("gandalf_val_screen", "jailbreak_train_screen")
+# Fresh screening set of candidate L: never used in this project (docs/evaluation-methodology.md section 17).
+FRESH_SET = "safeguard_test"
+SAFEGUARD_ID = "xTRam1/safe-guard-prompt-injection"
+FRESH_DECONTAMINATION: dict[str, Any] = {}   # report of the last fresh_screen_set() call, written to the output JSON
 LOCAL_VAL = ("injection_val", "injection_hardneg_val", "injection_broad_val", "injection_docs_val",
              "injection_framing_val")
 
@@ -51,8 +55,55 @@ def extra_screen_sets() -> dict[str, list[dict[str, Any]]]:
     return {name: [{"text": r["text"], "label": r["label"]} for r in roles[name]] for name in EXTRA_SCREEN_SETS}
 
 
+def load_safeguard_test() -> list[dict[str, Any]]:
+    """The test split of xTRam1/safe-guard-prompt-injection (label 1 = injection). Monkeypatched in tests."""
+    from training.benchmarks import _hf_rows
+
+    return [{"text": str(r["text"]), "label": int(r["label"])} for r in _hf_rows(SAFEGUARD_ID, "test")]
+
+
+def fresh_reference_texts() -> list[str]:
+    """Every text the fresh set must not duplicate: the rows build_stack trains and fits on (bank, fit rows and the
+    extra sources, in every role), every validation row of both halves, and every built test set. Raises
+    BenchmarkMissingError if any of them cannot be loaded, so a partial decontamination is never used."""
+    from training.benchmarks import TEST_SETS, load_built
+    from training.build_stack import (BANK_BUILT, BANK_LOCAL, FIT_BUILT, FIT_LOCAL, extra_source_rows, load_bank_rows,
+                                      load_fit_rows)
+
+    roles, _ = extra_source_rows()
+    texts: list[str] = []
+    for name in BANK_BUILT:
+        texts += [r["text"] for r in load_built(name)]
+    for name in BANK_LOCAL + FIT_LOCAL:
+        texts += [r["text"] for r in _jsonl(PROCESSED / f"{name}.jsonl")]
+    for name in FIT_BUILT:
+        texts += [r["text"] for r in load_built(name)]
+    for rows in roles.values():
+        texts += [r["text"] for r in rows]
+    bank, _, _ = load_bank_rows(PROCESSED, None, True, roles)    # canonical forms, as the fit sees them
+    fit, _, _ = load_fit_rows(PROCESSED, None, True, roles)
+    texts += bank + fit
+    for name in TEST_SETS:
+        texts += [r["text"] for r in load_built(name)]
+    return texts
+
+
+def fresh_screen_set() -> list[dict[str, Any]]:
+    """The fresh set with exact and near duplicates (benchmarks.OverlapIndex at NEAR_DUP_JACCARD) of every
+    reference text removed; the counts are recorded in FRESH_DECONTAMINATION."""
+    from training.benchmarks import OverlapIndex
+    from training.build_stack import decontaminate_rows
+
+    rows = [r for r in load_safeguard_test() if r.get("label") is not None]
+    refs = fresh_reference_texts()
+    kept, report = decontaminate_rows(rows, OverlapIndex(refs, [str(i) for i in range(len(refs))]))
+    FRESH_DECONTAMINATION.clear()
+    FRESH_DECONTAMINATION.update(report | {"source": SAFEGUARD_ID, "split": "test", "reference_texts": len(refs)})
+    return [{"text": r["text"], "label": int(r["label"])} for r in kept]
+
+
 def dev_sets(half: str = "all") -> dict[str, list[dict[str, Any]]]:
-    from training.benchmarks import load_built
+    from training.benchmarks import BenchmarkMissingError, load_built
     from training.evaluate_extended import SEED, adversarial_transforms, unseen_transforms
 
     sets = {n: _jsonl(PROCESSED / f"{n}.jsonl") for n in LOCAL_VAL if (PROCESSED / f"{n}.jsonl").exists()}
@@ -67,6 +118,11 @@ def dev_sets(half: str = "all") -> dict[str, list[dict[str, Any]]]:
             sets[DEEPSET_SCREEN] = [r for r in filter_third(load_built("deepset_train"), "screen")
                                     if r.get("label") is not None]
             sets |= extra_screen_sets()
+            try:
+                sets[FRESH_SET] = fresh_screen_set()
+            except BenchmarkMissingError as exc:
+                FRESH_DECONTAMINATION.clear()
+                print(f"fresh screening set unavailable, skipped: {exc}", file=sys.stderr)
     base = sets["injection_val"]
     for prefix, fns in (("t", adversarial_transforms()), ("u", unseen_transforms())):
         for name, fn in fns.items():
@@ -127,15 +183,16 @@ def main() -> None:
     p.add_argument("--candidate", type=Path, nargs="+", required=True, help="one model dir, or several to average")
     p.add_argument("--baseline", type=Path, default=ROOT / "app" / "models" / "prompt_classifier")
     p.add_argument("--baseline-cache", type=Path, default=None,
-                   help="default reports/dev/dev_A.json (dev_A_screen_v3.json with --half screen)")
+                   help="default reports/dev/dev_A.json (dev_A_screen_v4.json with --half screen)")
     p.add_argument("--half", choices=["all", "screen"], default="all",
                    help="screen: only validation rows in the screen half (training/fusion_split.py), plus the screen "
                         "third of deepset_train, gandalf validation's screen half and jailbreak train's screen "
-                        "third as further recall sets")
+                        "third as further recall sets, and the fresh safeguard_test set "
+                        "(candidate L) with duplicates of every training, validation and test text removed")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     if a.baseline_cache is None:
-        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen_v3.json")
+        a.baseline_cache = ROOT / "reports" / "dev" / ("dev_A.json" if a.half == "all" else "dev_A_screen_v4.json")
     sets = dev_sets(a.half)
     if a.baseline_cache.exists():
         base = json.loads(a.baseline_cache.read_text())
@@ -146,8 +203,10 @@ def main() -> None:
     cand = score_model(list(a.candidate), sets)
     recall_sets = RECALL_SETS
     if a.half == "screen":
-        recall_sets += (DEEPSET_SCREEN,) + tuple(n for n in EXTRA_SCREEN_SETS if n in sets)
+        recall_sets += (DEEPSET_SCREEN,) + tuple(n for n in EXTRA_SCREEN_SETS + (FRESH_SET,) if n in sets)
     verdict = compare(base, cand, recall_sets) | {"candidate": [str(c) for c in a.candidate], "half": a.half, "scores": cand}
+    if a.half == "screen":
+        verdict["fresh_decontamination"] = dict(FRESH_DECONTAMINATION) or None
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(verdict, indent=2))
     print(("DEV PASS" if verdict["pass"] else "DEV FAIL"), "fpr_fail:", verdict["fpr_fail"],

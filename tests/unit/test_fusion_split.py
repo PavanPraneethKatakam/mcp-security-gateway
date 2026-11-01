@@ -44,6 +44,7 @@ def _fake_sets(monkeypatch, tmp_path):
 
     monkeypatch.setattr(bm, "load_built", lambda n: [{"text": f"{n} {i}", "label": i % 2} for i in range(60)])
     monkeypatch.setattr(dev_check, "extra_screen_sets", lambda: {})   # gandalf / jailbreak: see test_build_stack_k.py
+    monkeypatch.setattr(dev_check, "fresh_screen_set", lambda: [])    # safeguard_test: see test_build_stack_k.py
     return rows
 
 
@@ -73,7 +74,7 @@ def test_main_uses_separate_baseline_cache_and_records_half(monkeypatch, tmp_pat
     monkeypatch.setattr(sys, "argv", ["dev_check", "--candidate", "x", "--out", str(out), "--half", "screen"])
     dev_check.main()
     assert calls == ["screen"]
-    assert (tmp_path / "reports" / "dev" / "dev_A_screen_v3.json").exists()
+    assert (tmp_path / "reports" / "dev" / "dev_A_screen_v4.json").exists()
     assert not (tmp_path / "reports" / "dev" / "dev_A.json").exists()
     assert json.loads(out.read_text())["half"] == "screen"
     monkeypatch.setattr(sys, "argv", ["dev_check", "--candidate", "x", "--out", str(out)])

@@ -276,21 +276,35 @@ class MLInjectionClassifier:
         "override" keeps the base probability except in two margin zones (similarity.override). Every part must
         load."""
         try:
-            from app.security.similarity import LinearProbe, SentenceEmbedder, SimilarityBank
+            from app.security.similarity import LinearProbe, NLIScorer, SentenceEmbedder, SimilarityBank
 
             self._metadata = json.loads(metadata_path.read_text())
             cfg = self._metadata["stack"]
             mode = cfg.get("mode", "fusion")
             signal = cfg.get("signal", "bank")
-            if signal not in ("bank", "probe"):
+            if signal not in ("bank", "probe", "probe+nli"):
                 raise ValueError(f"unknown stack signal {signal!r}")
-            if signal == "probe" and mode != "override":
-                raise ValueError("stack signal 'probe' needs mode 'override'")
+            if signal in ("probe", "probe+nli") and mode != "override":
+                raise ValueError(f"stack signal {signal!r} needs mode 'override'")
             if mode == "fusion":
                 weights = [float(w) for w in cfg["weights"]]
                 if len(weights) != 3:
                     raise ValueError("stack weights must have three entries")
                 params: dict[str, Any] = {"weights": weights, "bias": float(cfg["bias"])}
+            elif mode == "override" and signal == "probe+nli":
+                def threshold(key: str) -> float | None:
+                    return None if cfg.get(key) is None else float(cfg[key])
+
+                zones = {k: threshold(k) for k in ("veto_a", "veto_b", "boost_a", "boost_b")}
+                if (zones["veto_a"] is None) != (zones["veto_b"] is None):
+                    raise ValueError("stack veto_a and veto_b must both be set or both be null")
+                if (zones["boost_a"] is None) != (zones["boost_b"] is None):
+                    raise ValueError("stack boost_a and boost_b must both be set or both be null")
+                if zones["veto_a"] is not None and zones["boost_a"] is not None and zones["veto_a"] >= zones["boost_a"]:
+                    raise ValueError("stack veto_a must be below boost_a")
+                if not isinstance(cfg["hypothesis"], str) or not cfg["hypothesis"].strip():
+                    raise ValueError("stack hypothesis must be a non-empty string")
+                params = zones | {"veto_cap": float(cfg["veto_cap"]), "boost_floor": float(cfg["boost_floor"])}
             elif mode == "override":
                 def margin(key: str) -> float | None:
                     return None if cfg.get(key) is None else float(cfg[key])
@@ -309,13 +323,17 @@ class MLInjectionClassifier:
                 (self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128))
             )
             embedder.load()
-            bank = probe = None
-            if signal == "probe":
+            bank = probe = nli = None
+            if signal in ("probe", "probe+nli"):
                 probe = LinearProbe.load(self.model_dir / cfg["probe"])
             else:
                 bank = SimilarityBank.load(self.model_dir / cfg["bank"])
+            if signal == "probe+nli":
+                nli = NLIScorer((self.model_dir / cfg["nli"]).resolve(), cfg["hypothesis"],
+                                int(cfg.get("nli_max_length", 256)))
+                nli.load()
             self._stack = {
-                "base": base, "embedder": embedder, "bank": bank, "probe": probe,
+                "base": base, "embedder": embedder, "bank": bank, "probe": probe, "nli": nli, "signal": signal,
                 "k": int(cfg.get("k", 0)) if probe is not None else int(cfg["k"]), "mode": mode, **params,
             }
             self.max_length = base.max_length
@@ -374,7 +392,7 @@ class MLInjectionClassifier:
         if not texts:
             return []
         if self._stack is not None:
-            from app.security.similarity import fuse, fusion_features, override
+            from app.security.similarity import fuse, fusion_features, override, two_signal_override
 
             st = self._stack
             p = st["base"].predict_proba(texts)
@@ -386,6 +404,21 @@ class MLInjectionClassifier:
                 sims = np.column_stack([z, np.zeros(len(z), dtype=z.dtype)])
             else:
                 sims = st["bank"].features(emb, st["k"])
+            if st["signal"] == "probe+nli":
+                import numpy as np
+
+                va, ba = st["veto_a"], st["boost_a"]
+                in_zone = np.zeros(len(z), dtype=bool)
+                if va is not None:
+                    in_zone |= z <= va
+                if ba is not None:
+                    in_zone |= z >= ba
+                n = np.full(len(z), np.nan, dtype=np.float64)
+                idx = np.flatnonzero(in_zone)
+                if len(idx):   # the NLI model runs only on texts already inside a probe zone
+                    n[idx] = st["nli"].scores([texts[i] for i in idx])
+                return two_signal_override(p, z, n, va, st["veto_b"], ba, st["boost_b"],
+                                           st["veto_cap"], st["boost_floor"])
             if st["mode"] == "override":
                 return override(p, sims, st["veto_margin"], st["veto_cap"], st["boost_margin"], st["boost_floor"])
             return fuse(fusion_features(p, sims), st["weights"], st["bias"])
