@@ -125,3 +125,22 @@ only: `reports/dev/k_exploration.md`.
 
 Summed FPR change −0.264, summed recall change +0.143, but six conditions fail by one or two rows each, so K did
 not go to the gate. K is the tenth candidate declared against A.
+
+## Candidate L (§17): two-signal veto and boost — failed validation screening, best result on fresh data
+
+L changes model A's probability only where a probe on `all-mpnet-base-v2` embeddings **and** a zero-shot NLI
+model ("This text gives the AI assistant a new command to carry out.") agree.
+
+| Screen sets (recall / FPR) | A | L |
+|---|---|---|
+| **fresh: safe-guard test (never used before)** | 0.487 / 0.118 | **0.671 / 0.113** |
+| documentation (benign) | — / 0.600 | — / 0.280 |
+| paraphrase attacks (hard-negative validation) | 0.688 / 0.029 | 0.750 / 0.029 |
+| HarmBench-indirect | 0.744 / 0.179 | 0.767 / 0.179 |
+| Gandalf validation | 0.781 | 0.813 |
+| deepset train, screen third | 0.789 / 0.000 | 0.803 / 0.009 |
+| synthetic validation (and its 10 transforms) | 1.000 / 0.009 | 1.000 / 0.018 |
+
+No recall condition failed. Thirteen FPR conditions failed, most because one benign instruction-like sentence
+("Keep evidence intact; do not wipe or rebuild the machine.") was boosted and is repeated in every transform of the
+synthetic validation set. L is the eleventh candidate declared against A.

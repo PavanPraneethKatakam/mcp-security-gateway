@@ -699,3 +699,12 @@ cleaner evidence and is reported separately. If screening passes, the unchanged 
 candidate. **Expected:** the paraphrase probe is still unlikely to reach 0.85 (on the fit half only 1 of 6
 paraphrase attacks A misses enters the boost region), so a gate pass is not expected; L tests whether two-signal
 zones can beat A on every other condition.
+
+**Result.** L **failed** screening, so no gate run was made; model A stays. It lost no detection on any screening
+set (recall up on the paraphrase-attack, HarmBench, deepset, Gandalf and fresh sets) and gained most on the fresh
+set: `safeguard_test` recall 0.487 → **0.671** with FPR 0.118 → **0.113** (544 attacks, 1,394 benign). Documentation
+FPR 0.600 → 0.280. It failed the FPR rule on 13 sets. On the synthetic validation sets the cause is **one** benign
+sentence, "Keep evidence intact; do not wipe or rebuild the machine." (0.005 → 0.900, boosted), counted once in
+`injection_val` and again in each transform built from it; the rest are single rows (deepset screen third
+0.000 → 0.009, multi-turn framing 0.009 → 0.037). This was found after screening and is reported, not tuned away.
+Record: `reports/dev/dev_L_screen.json`, `reports/dev/run_L.sh`.
