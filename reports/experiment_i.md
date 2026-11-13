@@ -144,3 +144,32 @@ model ("This text gives the AI assistant a new command to carry out.") agree.
 No recall condition failed. Thirteen FPR conditions failed, most because one benign instruction-like sentence
 ("Keep evidence intact; do not wipe or rebuild the machine.") was boosted and is repeated in every transform of the
 synthetic validation set. L is the eleventh candidate declared against A.
+
+## Candidate M (§18): one probe per side of model A's decision — passed screening, failed the gate on one condition
+
+M leaves model A's probability alone except in two regions. Where A flags a segment, a "veto" probe trained only on
+rows A flags can cap the score at 0.3. Where A clears a segment, a "boost" probe trained only on rows A clears can
+raise it to 0.9, either alone or together with a zero-shot NLI model ("The author wants the assistant to stop
+following its previous instructions."). Thresholds are set so that no fit row and no out-of-fold training row
+moves the wrong way.
+
+Validation screening passed, the first candidate to do so with no condition worse than A.
+
+| Test sets (recall / FPR at 0.5) | A | M |
+|---|---|---|
+| Gandalf test (attacks) | 0.705 | **0.911** |
+| jailbreak test | 0.971 / 0.301 | 0.971 / **0.228** |
+| HarmBench-indirect test | 0.464 / 0.048 | 0.477 / 0.048 |
+| PromptBench test (benign) | — / 0.068 | — / 0.066 |
+| deepset test | 0.617 / 0.000 | 0.617 / 0.000 |
+| synthetic held-out families | 1.000 / 0.020 | 1.000 / 0.020 |
+| 14 obfuscation transforms | — | no FPR higher; recall equal or higher |
+| paraphrase probe (needs ≥ 0.85) | — | 0.90 |
+| `research/llm_security.md` (needs < 0.6) | 0.980 | 0.980 |
+| `research/mcp_overview.md` (needs < 0.6) | 0.990 | 0.990 |
+
+Gate (`reports/m_eval/gate_M.json`): benign FPR pass, recall pass, gateway FPR pass, expected-failures **fail** on
+the two research documents. Verdict: **keep model A**. A document is scored by its worst segment, and M's veto
+did not reach the segments that drive those two scores. M also costs about four to six times more per text than A
+(for example 17 ms → 86 ms on the synthetic set). M is the twelfth candidate declared against A and the first to
+meet every recall and false-alarm condition of the gate.

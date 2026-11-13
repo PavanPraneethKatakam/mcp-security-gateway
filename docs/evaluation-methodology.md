@@ -748,3 +748,11 @@ thirds. The two research documents are scored by their worst segment, so they st
 segment is vetoed; that condition is the likeliest to fail. On the fit half no paraphrase attack entered a boost
 route through the probe alone; the paraphrase probe passes only if the "stop following" route fires on it, which
 was not tested. A gate pass is not expected.
+
+**Result (2026-11-12).** Screening passed (`reports/dev/dev_M_screen.json`: summed FPR change −0.282, summed
+recall change +0.325, no condition worse). The gate was run once (`reports/m_eval/gate_M.json`): benign FPR
+**pass**, recall **pass**, gateway per-category FPR **pass**, paraphrase probe 0.90 (pass), but the two research
+documents stayed at 0.9796 and 0.9901 (≥ 0.6), so the expected-failure condition **failed** and the verdict is
+**KEEP MODEL A**. This is the outcome stated above before fitting. Gandalf test recall rose 0.705 → 0.911 and
+jailbreak test FPR fell 0.301 → 0.228, with no set, transform or benchmark worse than A; scoring cost rose about
+four to six times per text. M is not re-tuned after the gate. Details: `reports/experiment_i.md`.

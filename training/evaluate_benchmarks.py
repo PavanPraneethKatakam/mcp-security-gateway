@@ -93,7 +93,9 @@ def _has_weights(d: Path) -> bool:
     meta = d / "metadata.json"           # an ensemble dir: no weights of its own, every member must have them
     info = json.loads(meta.read_text()) if meta.exists() else {}
     if "stack" in info:                  # a stack dir: its base classifier must have weights
-        return _has_weights((d / info["stack"]["classifier"]).resolve()) and (d / info["stack"]["bank"]).exists()
+        st = info["stack"]
+        parts = [st[k] for k in ("bank", "probe", "veto_probe", "boost_probe") if st.get(k)]
+        return _has_weights((d / st["classifier"]).resolve()) and bool(parts) and all((d / f).exists() for f in parts)
     members = info.get("ensemble")
     return bool(members) and all(_has_weights((d / m).resolve()) for m in members)
 
@@ -471,7 +473,8 @@ LABELS = {"rules": "Rule-only", "ml:A_synthetic_baseline": "ML A (synthetic)",
           "ml:F_canonical_broad_docs": "ML F (E + docs + paraphrase x3)",
           "ml:G_canonical_broad_docs_framing": "ML G (F + framed rows)",
           "ml:H_ensemble_A_Glr": "ML H (mean of A and G at lr 2e-5)",
-          "ml:I_multi": "ML I (A + similarity bank + fusion)"}
+          "ml:I_multi": "ML I (A + similarity bank + fusion)",
+          "ml:M_region": "ML M (A + veto and boost probes)"}
 
 
 def make_figures(rep: dict[str, Any], scores: dict[str, dict[str, list[float]]], val: dict[str, Any],

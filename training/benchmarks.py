@@ -620,6 +620,8 @@ EXPERIMENT_TRAIN = {
     "H_ensemble_A_Glr": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
     # Model A + similarity bank (training splits) + fusion fitted on the fit half of validation (training/build_stack.py).
     "I_multi": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Model A + veto and boost probes on the training rows + NLI boost route (training/build_region_stack.py).
+    "M_region": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",
