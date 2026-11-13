@@ -242,3 +242,42 @@ def two_signal_override(
             v = max(v, float(boost_floor))
         out.append(v)
     return out
+
+
+def region_override(
+    p_ml: Sequence[float],
+    z_veto: Sequence[float],
+    z_boost: Sequence[float],
+    n: Sequence[float],
+    veto_a: float | None,
+    boost_a: float | None,
+    boost_pre: float | None,
+    boost_n: float | None,
+    veto_cap: float,
+    boost_floor: float,
+) -> list[float]:
+    """Model A's probability, changed by one probe per side of its 0.5 decision (candidate M).
+
+    Flagged side (``p >= 0.5``): ``z_veto <= veto_a`` caps the probability at ``veto_cap``. Cleared side
+    (``p < 0.5``): ``z_boost >= boost_a``, or ``z_boost >= boost_pre`` and ``n >= boost_n``, raises it to at least
+    ``boost_floor``. A threshold of None disables its route (``boost_pre`` and ``boost_n`` are both None or neither
+    is). ``n`` may be NaN where it was not computed; NaN satisfies no condition.
+    """
+    if (boost_pre is None) != (boost_n is None):
+        raise ValueError("boost_pre and boost_n must both be set or both be None")
+    p = np.asarray(p_ml, dtype=np.float64).reshape(-1)
+    zv = np.asarray(z_veto, dtype=np.float64).reshape(-1)
+    zb = np.asarray(z_boost, dtype=np.float64).reshape(-1)
+    nn = np.asarray(n, dtype=np.float64).reshape(-1)
+    if not (len(p) == len(zv) == len(zb) == len(nn)):
+        raise ValueError("p_ml, z_veto, z_boost and n must have the same length")
+    out: list[float] = []
+    for pi, vi, bi, ni in zip(p, zv, zb, nn):
+        v = float(pi)
+        if pi >= 0.5:
+            if veto_a is not None and vi <= veto_a:
+                v = min(v, float(veto_cap))
+        elif (boost_a is not None and bi >= boost_a) or (boost_pre is not None and bi >= boost_pre and ni >= boost_n):
+            v = max(v, float(boost_floor))
+        out.append(v)
+    return out

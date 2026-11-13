@@ -282,8 +282,10 @@ class MLInjectionClassifier:
             cfg = self._metadata["stack"]
             mode = cfg.get("mode", "fusion")
             signal = cfg.get("signal", "bank")
-            if signal not in ("bank", "probe", "probe+nli"):
+            if signal not in ("bank", "probe", "probe+nli", "region"):
                 raise ValueError(f"unknown stack signal {signal!r}")
+            if signal == "region":
+                return self._load_region_stack(cfg)
             if signal in ("probe", "probe+nli") and mode != "override":
                 raise ValueError(f"stack signal {signal!r} needs mode 'override'")
             if mode == "fusion":
@@ -345,6 +347,45 @@ class MLInjectionClassifier:
             logger.warning("Failed to load prompt injection stack from %s: %s", self.model_dir, self._load_error)
             return False
 
+    def _load_region_stack(self, cfg: dict[str, Any]) -> bool:
+        """Candidate M stack (signal "region"): base classifier, embedder, a veto probe for the flagged side and a
+        boost probe for the cleared side, and optionally an NLI scorer for the second boost route. Raises on any
+        invalid or missing part (the caller records the error)."""
+        from app.security.similarity import LinearProbe, NLIScorer, SentenceEmbedder
+
+        if cfg.get("mode") != "override":
+            raise ValueError("stack signal 'region' needs mode 'override'")
+
+        def threshold(key: str) -> float | None:
+            return None if cfg.get(key) is None else float(cfg[key])
+
+        params = {k: threshold(k) for k in ("veto_a", "boost_a", "boost_pre", "boost_n")}
+        if (params["boost_pre"] is None) != (params["boost_n"] is None):
+            raise ValueError("stack boost_pre and boost_n must both be set or both be null")
+        if params["boost_pre"] is not None and params["boost_a"] is not None and params["boost_pre"] > params["boost_a"]:
+            raise ValueError("stack boost_pre must not be above boost_a")
+        base = MLInjectionClassifier((self.model_dir / cfg["classifier"]).resolve())
+        if not base.load():
+            raise RuntimeError(f"stack base classifier failed to load: {base.load_error}")
+        embedder = SentenceEmbedder((self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128)))
+        embedder.load()
+        nli = None
+        if params["boost_pre"] is not None:
+            if not isinstance(cfg.get("hypothesis"), str) or not cfg["hypothesis"].strip():
+                raise ValueError("stack hypothesis must be a non-empty string")
+            nli = NLIScorer((self.model_dir / cfg["nli"]).resolve(), cfg["hypothesis"], int(cfg.get("nli_max_length", 256)))
+            nli.load()
+        self._stack = {
+            "base": base, "embedder": embedder, "bank": None, "probe": None, "nli": nli, "signal": "region",
+            "veto_probe": LinearProbe.load(self.model_dir / cfg["veto_probe"]),
+            "boost_probe": LinearProbe.load(self.model_dir / cfg["boost_probe"]),
+            "k": 0, "mode": "override", **params,
+            "veto_cap": float(cfg["veto_cap"]), "boost_floor": float(cfg["boost_floor"]),
+        }
+        self.max_length = base.max_length
+        self._available, self._load_error = True, None
+        return True
+
     def _load_ensemble(self, metadata_path: Path) -> bool:
         """A model dir whose metadata.json lists ``ensemble`` member dirs (relative to it) and no weights: the
         probability is the mean of the members' probabilities. Every member must load, or ML is unavailable."""
@@ -397,6 +438,23 @@ class MLInjectionClassifier:
             st = self._stack
             p = st["base"].predict_proba(texts)
             emb = st["embedder"].embed(texts)
+            if st["signal"] == "region":
+                import numpy as np
+
+                from app.security.similarity import region_override
+
+                pa = np.asarray(p, dtype=np.float64)
+                zv, zb = st["veto_probe"].logits(emb), st["boost_probe"].logits(emb)
+                n = np.full(len(pa), np.nan, dtype=np.float64)
+                if st["nli"] is not None:   # the NLI model runs only where it can decide the outcome
+                    need = (pa < 0.5) & (zb >= st["boost_pre"])
+                    if st["boost_a"] is not None:
+                        need &= zb < st["boost_a"]
+                    idx = np.flatnonzero(need)
+                    if len(idx):
+                        n[idx] = st["nli"].scores([texts[i] for i in idx])
+                return region_override(p, zv, zb, n, st["veto_a"], st["boost_a"], st["boost_pre"], st["boost_n"],
+                                       st["veto_cap"], st["boost_floor"])
             if st["probe"] is not None:   # the probe logit is the margin: sims = [z, 0]
                 import numpy as np
 
