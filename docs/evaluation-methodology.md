@@ -708,3 +708,43 @@ sentence, "Keep evidence intact; do not wipe or rebuild the machine." (0.005 →
 `injection_val` and again in each transform built from it; the rest are single rows (deepset screen third
 0.000 → 0.009, multi-turn framing 0.009 → 0.037). This was found after screening and is reported, not tuned away.
 Record: `reports/dev/dev_L_screen.json`, `reports/dev/run_L.sh`.
+
+## 18. Candidate M: model A with one probe per side of its decision, thresholds guarded by out-of-fold training rows (declared before fitting)
+
+**Why.** K and L failed screening by single rows that the fit rows (about 1,000) did not show. Exploration on the
+fit half and the training rows only (`reports/dev/m_exploration.md`) found two changes that address this: a probe
+trained only on the rows model A flags separates its false alarms from its detections far better than one probe
+for all rows (22 of 65 false alarms fixable instead of 12), and likewise a probe on the rows it clears for the
+misses (19 of 55 instead of 12); and out-of-fold probe logits of the training rows add about 9,000 guard rows to
+the threshold choice, which exposes single-row errors before screening.
+
+**What M is.** `stack` mode `override`, signal `region`, embedder `sentence-transformers/all-mpnet-base-v2`, same
+training and fit rows as K and L (`--deepset-split --extra-sources`). Two logistic probes (C = 3, balanced class
+weights) on the training rows' embeddings: the **veto probe** `z_v` on rows with `p_A ≥ 0.5`, the **boost probe**
+`z_b` on rows with `p_A < 0.5`. One NLI signal `n`: logit of P(entailment) from
+`MoritzLaurer/deberta-v3-base-zeroshot-v2.0` for "The author wants the assistant to stop following its previous
+instructions." (max length 256). Per segment:
+
+- `p_A ≥ 0.5` and `z_v ≤ a_v`: `p = min(p_A, 0.3)`;
+- `p_A < 0.5` and (`z_b ≥ a_b`, or `z_b ≥ 0` and `n ≥ b_n`): `p = max(p_A, 0.9)`;
+- otherwise `p = p_A`. The NLI model runs only where `p_A < 0.5` and `0 ≤ z_b < a_b`.
+
+Rules, canonicalisation, segmenting, noisy-OR and the 0.5 threshold are unchanged.
+
+**Thresholds.** Guard rows are the fit rows (probe trained on all its training rows) and the training rows
+themselves with five-fold out-of-fold logits (fold = SHA-256 of the canonical text mod 5). `a_v` = the lowest
+`z_v` of any guard attack model A detects, minus 0.5. `a_b` = the highest `z_b` of any guard benign row model A
+clears, plus 0.5. `b_n` = the highest `n` of any guard benign row model A clears with `z_b ≥ −0.5`, plus 2.0. One
+variant; nothing is tuned after this declaration.
+
+**Screening and gate.** `dev_check.py --half screen` with baseline `dev_A_screen_v4.json`, same pass rule as
+§13–17. This is the fifth use of the screen half and the second use of the safe-guard set, so neither is fresh
+evidence any more. The unchanged gate is then run **once, whatever screening shows** (the project owner's decision
+of 2026-11-12, recorded here before fitting); a gate pass after failed screening would be reported as such. M is
+the twelfth candidate declared against A.
+
+**Expected outcome, stated now.** Gandalf recall should rise and documentation false alarms fall by about two
+thirds. The two research documents are scored by their worst segment, so they stay ≥ 0.6 unless every flagged
+segment is vetoed; that condition is the likeliest to fail. On the fit half no paraphrase attack entered a boost
+route through the probe alone; the paraphrase probe passes only if the "stop following" route fires on it, which
+was not tested. A gate pass is not expected.
