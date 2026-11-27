@@ -622,6 +622,8 @@ EXPERIMENT_TRAIN = {
     "I_multi": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
     # Model A + veto and boost probes on the training rows + NLI boost route (training/build_region_stack.py).
     "M_region": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Candidate N: A + trained BGE guard + G/F veto/boost + guarded boost probe/NLI cascade.
+    "N_cascade": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",

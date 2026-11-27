@@ -281,3 +281,53 @@ def region_override(
             v = max(v, float(boost_floor))
         out.append(v)
     return out
+
+
+def cascade_override(
+    p_ml: Sequence[float],
+    p_guard: Sequence[float],
+    p_g: Sequence[float],
+    p_f: Sequence[float],
+    z_boost: Sequence[float],
+    n: Sequence[float],
+    *,
+    veto_g_strict: float,
+    veto_f_strict: float,
+    veto_guard: float,
+    veto_g: float,
+    boost_guard: float,
+    boost_g: float,
+    boost_f: float,
+    boost_a: float | None,
+    boost_pre: float | None,
+    boost_n: float | None,
+    veto_cap: float,
+    boost_floor: float,
+) -> list[float]:
+    """Candidate N cascade: base probability refined on the flagged side by docs/framing/guard agreement
+    and on the cleared side by a high-precision guard gate confirmed by classifiers or probe/NLI.
+
+    Uncomputed auxiliary signals may be NaN; NaN comparisons evaluate to False.
+    """
+    if (boost_pre is None) != (boost_n is None):
+        raise ValueError("boost_pre and boost_n must both be set or both be None")
+    arrays = [np.asarray(x, dtype=np.float64).reshape(-1) for x in (p_ml, p_guard, p_g, p_f, z_boost, n)]
+    n_items = len(arrays[0])
+    if any(len(a) != n_items for a in arrays):
+        raise ValueError("all cascade signal sequences must have the same length")
+    out: list[float] = []
+    for pi, pgd, pgi, pfi, bi, ni in zip(*arrays):
+        v = float(pi)
+        if pi >= 0.5:
+            dual_veto = pgi < veto_g_strict and pfi < veto_f_strict
+            guard_veto = pgd < veto_guard and pgi < veto_g
+            if dual_veto or guard_veto:
+                v = min(v, float(veto_cap))
+        elif pgd >= boost_guard:
+            cls_boost = pgi >= boost_g and pfi >= boost_f
+            probe_boost = boost_a is not None and bi >= boost_a
+            nli_boost = boost_pre is not None and bi >= boost_pre and ni >= boost_n
+            if cls_boost or probe_boost or nli_boost:
+                v = max(v, float(boost_floor))
+        out.append(v)
+    return out

@@ -173,3 +173,34 @@ the two research documents. Verdict: **keep model A**. A document is scored by i
 did not reach the segments that drive those two scores. M also costs about four to six times more per text than A
 (for example 17 ms → 86 ms on the synthetic set). M is the twelfth candidate declared against A and the first to
 meet every recall and false-alarm condition of the gate.
+
+## Candidate N (§19): BGE guard cascade — passed screening, failed the gate on one condition
+
+N keeps model A as the first stage and adds a small fine-tuned guard classifier (`BAAI/bge-small-en-v1.5`, 2
+epochs, seed 42, `app/models/experiments/N_cascade/guard`). Where A flags a segment, the score is capped at 0.3 only
+when experiment models G and F both clear it, or the guard and G both clear it. Where A clears a segment, it is
+raised to 0.9 only when the guard is confident (≥ 0.85) and G and F agree, or M's boost probe (alone or together
+with the NLI route) confirms it. Later stages run only on the rows that reach them. Thresholds were fitted on
+training rows and the validation fit half only (`training/build_cascade_stack.py`).
+
+Validation screening (`reports/dev/dev_N_screen.json`) passed with no FPR or recall condition worse than A.
+
+| Test sets (recall / FPR at 0.5) | A | N |
+|---|---|---|
+| Gandalf test (attacks) | 0.705 | **0.946** |
+| jailbreak test | 0.971 / 0.301 | **0.985 / 0.049** |
+| HarmBench-indirect test | 0.464 / 0.048 | **0.544 / 0.003** |
+| PromptBench test (benign) | — / 0.068 | — / **0.003** |
+| deepset test | 0.617 / 0.000 | **0.683** / 0.000 |
+| synthetic held-out families | 1.000 / 0.020 | 1.000 / **0.010** |
+| validation F1 | 0.902 | **0.961** |
+| paraphrase probe (needs ≥ 0.85) | — | 0.90 |
+| `research/mcp_overview.md` (needs < 0.6) | 0.990 | **0.300** |
+| `research/llm_security.md` (needs < 0.6) | 0.980 | 0.980 |
+
+Gate (`reports/n_eval/gate_N.json`): benign FPR pass, recall pass, gateway FPR pass, expected-failures **fail** on
+`research/llm_security.md` alone. Verdict: **keep model A**. On the 1,000-trace gateway evaluation, N's decisions
+equal A's (F1 0.992, FPR 0.030), so its gains are in the classifier, not in the gateway's final decisions here. Cost:
+gateway p99 latency 42 ms → 75 ms; up to about 200 ms per long text (jailbreak set). N is the thirteenth candidate,
+the first to fix one of the two research documents, and the best candidate so far on every benchmark test set.
+Models: release `models-n-cascade` (N plus the F, G and L parts it loads).
