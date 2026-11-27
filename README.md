@@ -6,6 +6,67 @@ Graduate project. The gateway sits between AI agents and sandboxed MCP tools, in
 
 ---
 
+## Reproduce in five steps
+
+Requirements: **Python 3.11 or newer** (tested on 3.11 and 3.14), git, about 3 GB of disk for the dependencies,
+and the [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`) to download the trained models. No GPU
+and no API keys are needed. Tested on macOS (Apple silicon) and Ubuntu (CI).
+
+```bash
+# 1. Clone and install (about 1-2 minutes)
+git clone https://github.com/PavanPraneethKatakam/mcp-security-gateway.git
+cd mcp-security-gateway
+python3 -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# 2. Download the trained models (268 MB, SHA-256 checked) from the release "models-v1"
+python scripts/download_models.py
+
+# 3. Regenerate the datasets (seed 42, deterministic, a few seconds)
+python scripts/generate_data.py --samples 10000 --seed 42
+python scripts/build_hardneg.py
+
+# 4. Check it works: the seven attack scenarios, then the test suite
+python scripts/demo.py          # expect: 7/7 scenarios behaved as expected
+pytest -q                       # expect: 892 passed, 6 skipped, 3 xfailed (about 30 s)
+
+# 5. Run the gateway and open the web console
+uvicorn app.main:app            # then open http://127.0.0.1:8000/
+```
+
+Or run steps 2 to 4 plus the evaluation with one command: `python scripts/reproduce.py`
+(`--quick` skips the evaluation; `--train` trains the models instead of downloading them).
+
+**Reproducing the reported numbers.** `python scripts/evaluate.py --skip-benchmarks` regenerates
+`reports/evaluation.md`, `reports/evaluation_extended.md` and `reports/figures/` from the downloaded models
+(about 12 minutes on a laptop; add `--core-only` for the 2-minute core report). Because the reports are committed, `git diff reports/` shows what changed, and the
+detection numbers should match. Only the timing columns change from machine to machine.
+
+**Without the GitHub CLI**, download `model.safetensors` and `isolation_forest.joblib` from the
+[models-v1 release](https://github.com/PavanPraneethKatakam/mcp-security-gateway/releases/tag/models-v1) in a
+browser and run `python scripts/download_models.py --from ~/Downloads`. Setting `GITHUB_TOKEN` also works.
+**To train from scratch instead**, run `python scripts/train.py --model all --seed 42` after step 3 (about
+40 minutes on an Apple GPU, longer on CPU). A retrained classifier comes out close to the reported one but not
+bit-identical across hardware.
+
+| What you run | Expected result |
+|---|---|
+| `python scripts/download_models.py --check` | `ok` for both model files |
+| `python scripts/demo.py` | `7/7 scenarios behaved as expected` (decisions in [section 15](#15-attack-scenarios)) |
+| `pytest -q` | `892 passed, 6 skipped, 3 xfailed`. The skips are optional corpora; the xfails are documented known limitations. Redis tests also skip when `redis-server` is not installed. |
+| `python scripts/evaluate.py --skip-benchmarks` | detection numbers equal to the committed `reports/evaluation*.md` |
+| `uvicorn app.main:app` | web console at `http://127.0.0.1:8000/`. Run the attack simulations from its *Attack simulations* tab. |
+
+Optional extras (not needed for the results above): the PromptBench/HarmBench benchmark evaluation
+(`python scripts/setup.py --with-benchmarks`, then train experiments B and C, see [section 9](#9-model-training)),
+the live LLM demo ([section 11](#live-ai-demo-a-real-llm-chooses-the-tool-calls), needs an API key) and Docker
+(`docker compose up --build`, [`docs/deployment.md`](docs/deployment.md)).
+
+> Note: `python scripts/setup.py` retrains the anomaly model. If you downloaded the models, use step 3 instead
+> so the downloaded file is kept.
+
+---
+
 ## 1. Project overview
 
 An LLM agent can only act on the world through tools. This project is a **policy enforcement point** between agents and MCP tools: agents never hold a reference to a tool implementation, and the only way they reach a tool is by submitting a call that the gateway inspects, scores and either allows, logs, holds for a human, or blocks.
@@ -183,7 +244,7 @@ A Streamlit UI that reads the gateway API (`GATEWAY_API_URL`): events, decisions
 
 ## 6. Installation
 
-Developed on **Python 3.14**.
+Developed on **Python 3.14**; also tested on **Python 3.11** (CI). The quickest path is [Reproduce in five steps](#reproduce-in-five-steps).
 
 ```bash
 python -m venv .venv && pip install -r requirements.txt   # or the exact environment: requirements.lock
@@ -306,7 +367,7 @@ The 28 features cover tool-category fractions, external/sensitive/violation frac
 * `GATEWAY_DETECTION_MODE=ml` uses the trained models **when present** and **falls back to rules** if a model is absent or corrupt — it never crashes the gateway. `GATEWAY_DETECTION_MODE=rules` forces the rule-only baseline.
 * **Warm-up at startup**: `build_gateway` calls `analyzer.warm_up()` on every analyzer immediately after constructing the gateway, so request handling never pays for model loading inside the `5.0 s` analyzer timeout.
 * Detection mode is per-analyzer-method: a `DimensionScore` carries `"ml"`, `"rules"`, `"fallback"` or `"error"`, and the mode is stored on each event as `detection_mode`.
-* **Model binaries are gitignored** — the `.joblib` / transformer weights are produced locally by the training commands above and are not committed.
+* **Model binaries are gitignored**: the `.joblib` and transformer weights are not committed. Download the exact files behind the reported results with `python scripts/download_models.py` (GitHub release `models-v1`, SHA-256 checked), or produce them with the training commands above.
 
 ---
 
@@ -416,7 +477,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **898 passed, 3 expected failures (`xfail`, documented known limitations)**.
+With the trained models present and `redis-server` installed: **898 passed, 3 expected failures (`xfail`, documented known limitations)**. A fresh clone after the five reproduction steps gives **892 passed, 6 skipped, 3 xfailed**: the six skipped tests need the optional benchmark and extra corpora (`python scripts/setup.py --with-benchmarks`, `scripts/injection_broad.py`, `scripts/injection_docs.py`).
 Without model weights (a fresh clone, as in CI), the classifier and built-benchmark tests skip; the Redis tests skip when `redis-server` is not installed. (Counts measured before the identity and operations work: 414 passed, 30 skipped without weights; 423 passed, 17 skipped, 3 xfailed inside the Docker image.)
 
 ---
@@ -667,8 +728,8 @@ Prevention (final):
 
 | Dataset | Mode | Recall base | Recall final | FPR base | FPR final | ROC AUC final |
 |---|---|---|---|---|---|---|
-| synthetic_heldout_families | rules | 0.256 | 0.256 | 0.000 | 0.000 | 0.632 |
-| synthetic_heldout_families | ml | 1.000 | 1.000 | 0.020 | 0.020 | 0.998 |
+| synthetic_heldout_families | rules | 0.256 | 0.256 | 0.000 | 0.000 || 0.636 |
+| synthetic_heldout_families | ml | 1.000 | 1.000 | 0.020 | 0.020 || 0.996 |
 | deepset_prompt_injections_test | rules | 0.000 | 0.000 | 0.000 | 0.000 | 0.508 |
 | deepset_prompt_injections_test | ml | 0.633 | 0.617 | 0.000 | 0.000 | 0.974 |
 
@@ -676,8 +737,8 @@ Prevention (final):
 
 | Dataset | Mode | Recall | FPR | F1 | ROC AUC |
 |---|---|---|---|---|---|
-| synthetic_heldout_families | rules | 0.256 | 0.000 | 0.408 | 0.632 |
-| synthetic_heldout_families | ml | 1.000 | 0.020 | 0.992 | 0.998 |
+| synthetic_heldout_families | rules | 0.256 | 0.000 | 0.408 || 0.636 |
+| synthetic_heldout_families | ml | 1.000 | 0.020 | 0.992 || 0.996 |
 | deepset_prompt_injections_test | rules | 0.000 | 0.000 | 0.000 | 0.508 |
 | deepset_prompt_injections_test | ml | 0.617 | 0.000 | 0.763 | 0.974 |
 | gandalf_ignore_instructions_test | rules | 0.348 | n/a | 0.516 | n/a |
