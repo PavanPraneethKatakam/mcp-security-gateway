@@ -1,6 +1,6 @@
 {
   "setup": {
-    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-cosd4ttt",
+    "sandbox_dir": "/var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/gateway-eval-y4wx0e4n",
     "policy": "config/policy.yaml",
     "decision_threshold_components": 0.5,
     "flag_definition": "HUMAN_APPROVAL_REQUIRED or BLOCK",
@@ -113,10 +113,10 @@
         }
       },
       "latency_ms": {
-        "mean": 3.789,
-        "p50": 3.874,
-        "p95": 6.992,
-        "p99": 8.145,
+        "mean": 4.251,
+        "p50": 4.233,
+        "p95": 7.437,
+        "p99": 9.37,
         "calls": 4944
       },
       "decisions": {
@@ -264,10 +264,10 @@
         }
       },
       "latency_ms": {
-        "mean": 7.149,
-        "p50": 4.945,
-        "p95": 21.245,
-        "p99": 38.166,
+        "mean": 7.673,
+        "p50": 5.041,
+        "p95": 23.598,
+        "p99": 42.204,
         "calls": 4944
       },
       "decisions": {
@@ -329,9 +329,9 @@
           "fnr": 0.7436,
           "detection_rate": 0.2564,
           "accuracy": 0.5977,
-          "roc_auc": 0.6319,
-          "pr_auc": 0.6651,
-          "latency_ms_per_text": 0.12,
+          "roc_auc": 0.6362,
+          "pr_auc": 0.6688,
+          "latency_ms_per_text": 0.171,
           "method": "rules"
         },
         "ml": {
@@ -348,9 +348,9 @@
           "fnr": 0.0,
           "detection_rate": 1.0,
           "accuracy": 0.9908,
-          "roc_auc": 0.9983,
-          "pr_auc": 0.9985,
-          "latency_ms_per_text": 19.57,
+          "roc_auc": 0.9962,
+          "pr_auc": 0.996,
+          "latency_ms_per_text": 26.727,
           "method": "ml"
         }
       },
@@ -371,7 +371,7 @@
           "accuracy": 0.4828,
           "roc_auc": 0.5083,
           "pr_auc": 0.5253,
-          "latency_ms_per_text": 0.073,
+          "latency_ms_per_text": 0.096,
           "method": "rules"
         },
         "ml": {
@@ -390,7 +390,7 @@
           "accuracy": 0.8017,
           "roc_auc": 0.9744,
           "pr_auc": 0.9817,
-          "latency_ms_per_text": 18.481,
+          "latency_ms_per_text": 117.19,
           "method": "ml"
         }
       }
@@ -398,7 +398,7 @@
     "model": {
       "mode": "ml",
       "model_available": true,
-      "model_dir": "/Users/praneethkatakam/Projects/mcp-security-gateway/app/models/prompt_classifier",
+      "model_dir": "app/models/prompt_classifier",
       "load_error": null,
       "inference_max_length": 128,
       "cache": {
@@ -458,7 +458,7 @@
       "accuracy": 0.7873,
       "roc_auc": 0.9371,
       "pr_auc": 0.9546,
-      "latency_ms_per_window": 0.0469,
+      "latency_ms_per_window": 0.0322,
       "detection_by_pattern": {
         "burst": 0.6667,
         "exfil_chain": 0.0,
@@ -484,7 +484,7 @@
       "accuracy": 0.9665,
       "roc_auc": 0.9897,
       "pr_auc": 0.9914,
-      "latency_ms_per_window": 0.0984,
+      "latency_ms_per_window": 0.0645,
       "detection_by_pattern": {
         "burst": 1.0,
         "exfil_chain": 1.0,
@@ -501,11 +501,11 @@
     }
   },
   "figures": [
-    "figures/anomaly_score_distribution.png",
-    "figures/attack_detection_comparison.png",
     "figures/confusion_matrix.png",
-    "figures/latency_comparison.png",
     "figures/precision_recall.png",
-    "figures/risk_score_distribution.png"
+    "figures/risk_score_distribution.png",
+    "figures/attack_detection_comparison.png",
+    "figures/anomaly_score_distribution.png",
+    "figures/latency_comparison.png"
   ]
 }
