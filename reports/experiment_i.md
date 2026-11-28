@@ -233,3 +233,35 @@ unchanged**.
 fails, there is no gate run. If it passes, the unchanged promotion gate runs once (`reports/o_eval/`). Disclosure:
 the two research documents were inspected for the diagnosis above. None of their text is used, and no threshold
 is chosen with them, but they are no longer unseen in the strict sense. O is the fourteenth candidate.
+
+### Candidate O result: passed screening and the gate (PROMOTE)
+
+Validation screening (`reports/dev/dev_O_screen.json`): pass, with FPR delta −1.242 (N −1.208) and recall delta +0.845 (N +0.831).
+Gate (`reports/o_eval/gate_O.json`): **benign FPR pass, recall pass, gateway FPR pass, expected failures pass →
+PROMOTE**. O is the first of fourteen candidates to pass every condition.
+
+| | A | N | O |
+|---|---|---|---|
+| `research/llm_security.md` (needs < 0.6) | 0.980 | 0.980 | **0.300** |
+| `research/mcp_overview.md` (needs < 0.6) | 0.990 | 0.300 | **0.300** |
+| paraphrase probe (needs ≥ 0.85) | — | 0.90 | 0.90 |
+| Gandalf test recall | 0.705 | 0.946 | **0.955** |
+| jailbreak test recall / FPR | 0.971 / 0.301 | 0.985 / 0.049 | 0.985 / 0.057 |
+| HarmBench-indirect recall / FPR | 0.464 / 0.048 | 0.544 / 0.003 | **0.546 / 0.002** |
+| PromptBench test FPR | 0.068 | 0.003 | 0.003 |
+| deepset test recall / FPR | 0.617 / 0.000 | 0.683 / 0.000 | 0.683 / 0.000 |
+| synthetic held-out F1 / FPR | 0.992 / 0.020 | 0.996 / 0.010 | 0.996 / 0.010 |
+| gateway, 1,000 traces: F1 / benign FPR | 0.992 / 0.030 | 0.992 / 0.030 | **0.994 / 0.012** |
+
+Unlike N, O also changes the gateway's decisions: 2 of 167 benign traces flagged instead of 5, with all-attack
+recall unchanged at 0.990. O is slightly worse than N on jailbreak FPR (7 vs 6 of 123), but still far better than A.
+Latency in this run (gateway p99 115 ms) was measured while the machine ran other work; every stage ran about 2×
+slower than N's run, so it is not comparable. Re-measure on an idle machine before shipping.
+
+Run note: `scripts/evaluate.py` without `--core-only` also reruns the extended and benchmark evaluations into
+`core_O_canon/`. That was stopped once the gateway evaluation was written. The gate reads only `evaluation.json`
+from there, and the extended and benchmark inputs come from `O_canon/` and `bench_O/`. The gate was then resumed
+(`gate_run2.log`); `run_gate.sh` skips completed steps.
+
+**Verdict: O passes the pre-registered gate.** Replacing model A as the shipped default is a separate step: master
+code, model release, README numbers and the reproduction checks.
