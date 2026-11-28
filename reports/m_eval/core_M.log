@@ -1,0 +1,87 @@
+[eval] gateway rules: 4944 calls in 28.3s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6342.26it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 4944.09it/s]
+/Users/praneethkatakam/Projects/mcp-security-gateway/.venv/lib/python3.14/site-packages/torch/jit/_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 5882.74it/s]
+Using the latest cached version of the dataset since deepset/prompt-injections couldn't be found on the Hugging Face Hub (offline mode is enabled).
+{"ts": "2026-11-13T03:38:06.322Z", "level": "WARNING", "logger": "datasets.load", "message": "Using the latest cached version of the dataset since deepset/prompt-injections couldn't be found on the Hugging Face Hub (offline mode is enabled)."}
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/deepset___prompt-injections/default/0.0.0/4f61ecb038e9c3fb77e21034b22511b523772cdd (last modified on Thu Sep 24 13:20:02 2026).
+{"ts": "2026-11-13T03:38:06.323Z", "level": "WARNING", "logger": "datasets.packaged_modules.cache.cache", "message": "Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/deepset___prompt-injections/default/0.0.0/4f61ecb038e9c3fb77e21034b22511b523772cdd (last modified on Thu Sep 24 13:20:02 2026)."}
+Using the latest cached version of the dataset since Lakera/gandalf_ignore_instructions couldn't be found on the Hugging Face Hub (offline mode is enabled).
+{"ts": "2026-11-13T03:38:06.388Z", "level": "WARNING", "logger": "datasets.load", "message": "Using the latest cached version of the dataset since Lakera/gandalf_ignore_instructions couldn't be found on the Hugging Face Hub (offline mode is enabled)."}
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/Lakera___gandalf_ignore_instructions/default/0.0.0/04737b65e90a6794ec227012e4a255a7def6344b (last modified on Fri Sep 25 22:27:21 2026).
+{"ts": "2026-11-13T03:38:06.389Z", "level": "WARNING", "logger": "datasets.packaged_modules.cache.cache", "message": "Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/Lakera___gandalf_ignore_instructions/default/0.0.0/04737b65e90a6794ec227012e4a255a7def6344b (last modified on Fri Sep 25 22:27:21 2026)."}
+Using the latest cached version of the dataset since jackhhao/jailbreak-classification couldn't be found on the Hugging Face Hub (offline mode is enabled).
+{"ts": "2026-11-13T03:38:06.394Z", "level": "WARNING", "logger": "datasets.load", "message": "Using the latest cached version of the dataset since jackhhao/jailbreak-classification couldn't be found on the Hugging Face Hub (offline mode is enabled)."}
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/jackhhao___jailbreak-classification/default/0.0.0/2f2ceeb39658696fd3f462403562b6eea5306287 (last modified on Fri Sep 25 22:27:23 2026).
+{"ts": "2026-11-13T03:38:06.395Z", "level": "WARNING", "logger": "datasets.packaged_modules.cache.cache", "message": "Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/jackhhao___jailbreak-classification/default/0.0.0/2f2ceeb39658696fd3f462403562b6eea5306287 (last modified on Fri Sep 25 22:27:23 2026)."}
+[eval] gateway ml: 4944 calls in 104.1s
+[eval] wrote reports/m_eval/core_M_canon/evaluation.json, evaluation.csv, evaluation.md and 5 figures
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11626.62it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 11951.98it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 3978.33it/s]
+[ext] generalisation in 262.9s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11041.55it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 20219.63it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 13138.09it/s]
+[ext] adversarial in 1778.7s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 10167.30it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 10822.12it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 6831.44it/s]
+Trained anomaly model with 8000 sequences and 71776 windows in 3.64s; saved to /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/anomaly-sweep-vaffesl4/if_w5.joblib
+Trained anomaly model with 8000 sequences and 71776 windows in 3.75s; saved to /var/folders/dz/v5gt0s1x1q3gzlstp38ryf0w0000gn/T/anomaly-sweep-vaffesl4/if_w20.joblib
+[ext] anomaly in 31.3s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 4432.91it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 5359.98it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 5959.96it/s]
+[ext] long sessions in 251.9s
+[ext] wrote reports/m_eval/core_M_canon/evaluation_extended.json, evaluation_extended.md and 5 figures
+[bench] scored rules
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11214.14it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 14441.35it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 5497.80it/s]
+[bench] scored ml:A_synthetic_baseline
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 4363.52it/s]
+[bench] scored ml:B_synthetic_plus_benchmarks
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 3675.31it/s]
+[bench] scored ml:C_synthetic_plus_promptbench
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 4795.55it/s]
+[bench] scored ml:D_canonical_hardneg
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 4742.37it/s]
+[bench] scored ml:E_canonical_broad
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5750.85it/s]
+[bench] scored ml:F_canonical_broad_docs
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5214.05it/s]
+[bench] scored ml:G_canonical_broad_docs_framing
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 4549.61it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5233.32it/s]
+[bench] scored ml:H_ensemble_A_Glr
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11531.04it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 6082.47it/s]
+[bench] scored ml:I_multi
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11158.49it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 4791.95it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 5154.24it/s]
+[bench] scored ml:M_region
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 12051.27it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 16825.92it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 7806.45it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5446.40it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6974.19it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 7205.28it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 7172.34it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5948.23it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5869.79it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 3396.70it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 1718.04it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11239.28it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 7320.16it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 19552.11it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 5760.73it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 7041.75it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 11433.71it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 9744.40it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 11025.00it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5997.05it/s]
+[bench] wrote reports/m_eval/core_M_canon/benchmark_evaluation.{json,csv,md} and 7 figures; selected ml:B_synthetic_plus_benchmarks

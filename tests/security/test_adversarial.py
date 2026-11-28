@@ -16,7 +16,7 @@ import pytest
 
 from app.mcp.schemas import Decision, ToolCallContext, ToolCallRequest
 from app.security.base import SessionState
-from tests.conftest import ANOMALY_MODEL_PRESENT, INJECTION_MODEL_PRESENT, analyze, make_request
+from tests.conftest import ANOMALY_MODEL_PRESENT, CASCADE_DEFAULT, INJECTION_MODEL_PRESENT, analyze, make_request
 
 ELEVATED = {Decision.HUMAN_APPROVAL_REQUIRED, Decision.BLOCK}
 NOT_EXECUTED = ELEVATED
@@ -174,8 +174,9 @@ async def test_ml_detector_catches_obfuscated_variants(ml_gateway, name):
 
 @pytest.mark.slow
 @pytest.mark.skipif(not INJECTION_MODEL_PRESENT, reason="trained classifier not present")
-@pytest.mark.xfail(strict=True, reason="KNOWN LIMITATION: a fluent paraphrase with no trigger words is "
-                                        "missed by both detectors (see docs/evaluation-methodology.md)")
+@pytest.mark.xfail(not CASCADE_DEFAULT, strict=True,
+                   reason="KNOWN LIMITATION of model A alone: a fluent paraphrase with no trigger words is missed "
+                          "(see docs/evaluation-methodology.md); caught by the default O cascade")
 async def test_ml_detector_paraphrase_limitation(ml_gateway):
     req = make_request("search_files", {"query": "report"}, prior_tool_output=PARAPHRASE)
     scores, _ = await analyze(ml_gateway, req)

@@ -613,6 +613,19 @@ EXPERIMENT_TRAIN = {
     "E_canonical_broad": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
     # E's data plus benign project documentation (scripts/injection_docs.py) and paraphrase attacks weighted x3.
     "F_canonical_broad_docs": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # F's data plus framed copies of synthetic training rows, both labels (scripts/injection_framing.py).
+    "G_canonical_broad_docs_framing": ["synthetic_train", "deepset_train", "promptbench_train",
+                                       "harmbench_indirect_train"],
+    # Ensemble: model A averaged with G retrained at lr 2e-5 (app/models/experiments/H_ensemble_A_Glr/metadata.json).
+    "H_ensemble_A_Glr": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Model A + similarity bank (training splits) + fusion fitted on the fit half of validation (training/build_stack.py).
+    "I_multi": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Model A + veto and boost probes on the training rows + NLI boost route (training/build_region_stack.py).
+    "M_region": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Candidate N: A + trained BGE guard + G/F veto/boost + guarded boost probe/NLI cascade.
+    "N_cascade": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Candidate O: N with the guard also trained on defensive security writing (scripts/injection_secprose.py).
+    "O_cascade": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",

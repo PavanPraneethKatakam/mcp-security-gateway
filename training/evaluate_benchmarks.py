@@ -84,12 +84,26 @@ def restrict_experiments(names: list[str]) -> None:
 
 def model_dir(experiment: str) -> Path:
     s = get_settings()
-    return s.injection_model_path if experiment == "A_synthetic_baseline" else s.models_dir / "experiments" / experiment
+    return s.injection_classifier_path if experiment == "A_synthetic_baseline" else s.models_dir / "experiments" / experiment
+
+
+def _has_weights(d: Path) -> bool:
+    if any((d / f).exists() for f in ("model.safetensors", "pytorch_model.bin")):
+        return True
+    meta = d / "metadata.json"           # an ensemble dir: no weights of its own, every member must have them
+    info = json.loads(meta.read_text()) if meta.exists() else {}
+    if "stack" in info:                  # a stack dir: its base classifier must have weights
+        st = info["stack"]
+        parts = [st[k] for k in ("bank", "probe", "veto_probe", "boost_probe") if st.get(k)]
+        subs = [st[k] for k in ("classifier", "guard", "veto_primary", "veto_confirm") if st.get(k)]
+        return all(_has_weights((d / s).resolve()) for s in subs) and bool(parts) and all((d / f).exists() for f in parts)
+    members = info.get("ensemble")
+    return bool(members) and all(_has_weights((d / m).resolve()) for m in members)
 
 
 def require_models() -> None:
     for e in EXPERIMENTS:
-        if not any((model_dir(e) / f).exists() for f in ("model.safetensors", "pytorch_model.bin")):
+        if not _has_weights(model_dir(e)):
             cmd = ("python scripts/train.py --model injection" if e == "A_synthetic_baseline"
                    else f"python scripts/train.py --experiment {e}")
             raise BenchmarkMissingError(f"model:{e}", f"{model_dir(e)} has no trained model. Train it with: {cmd}")
@@ -457,7 +471,13 @@ LABELS = {"rules": "Rule-only", "ml:A_synthetic_baseline": "ML A (synthetic)",
           "ml:B_synthetic_plus_benchmarks": "ML B (+PB +HB)", "ml:C_synthetic_plus_promptbench": "ML C (+PB)",
           "ml:D_canonical_hardneg": "ML D (canonical + hard neg.)",
           "ml:E_canonical_broad": "ML E (D + benchmarks + broad benign)",
-          "ml:F_canonical_broad_docs": "ML F (E + docs + paraphrase x3)"}
+          "ml:F_canonical_broad_docs": "ML F (E + docs + paraphrase x3)",
+          "ml:G_canonical_broad_docs_framing": "ML G (F + framed rows)",
+          "ml:H_ensemble_A_Glr": "ML H (mean of A and G at lr 2e-5)",
+          "ml:I_multi": "ML I (A + similarity bank + fusion)",
+          "ml:M_region": "ML M (A + veto and boost probes)",
+          "ml:N_cascade": "ML N (A + BGE guard cascade)",
+          "ml:O_cascade": "ML O (N + guard trained on security writing)"}
 
 
 def make_figures(rep: dict[str, Any], scores: dict[str, dict[str, list[float]]], val: dict[str, Any],

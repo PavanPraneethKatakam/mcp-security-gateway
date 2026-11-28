@@ -42,6 +42,8 @@ services:
       # DistilBERT weights from the host (portable safetensors). The Isolation Forest is trained inside the
       # image by scripts/setup.py (a pickled scikit-learn model must match the image's library versions).
       - ./app/models/prompt_classifier:/app/app/models/prompt_classifier:ro
+      # Default O cascade (scripts/download_models.py). If it is absent the gateway serves model A alone.
+      - ./app/models/injection_cascade:/app/app/models/injection_cascade:ro
       - gateway-state:/app/state           # shared state (sessions, approvals, rate limits)
       - gateway-data:/app/data             # audit store + sandbox
     healthcheck:

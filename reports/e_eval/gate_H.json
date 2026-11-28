@@ -1,0 +1,25 @@
+{
+  "promote": false,
+  "conditions": [
+    {
+      "name": "benign_fpr",
+      "passed": false,
+      "detail": "results/instruction_split fpr 0.0151->0.0252"
+    },
+    {
+      "name": "recall",
+      "passed": false,
+      "detail": "deepset_prompt_injections_test recall 0.6167->0.5833"
+    },
+    {
+      "name": "xfails",
+      "passed": false,
+      "detail": "paraphrase 0.1763976477086544 < 0.85"
+    },
+    {
+      "name": "gateway_fpr",
+      "passed": true,
+      "detail": "ok"
+    }
+  ]
+}
