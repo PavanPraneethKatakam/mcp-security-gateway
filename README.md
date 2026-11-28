@@ -1,6 +1,6 @@
 # Adaptive MCP Security Gateway for AI Agents
 
-**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment; deployed on one public Azure VM (HTTPS, console login, API keys; 34/34 public checks passed). OIDC single sign-on, secret rotation and the operations layer (off-box audit, backups, e-mail alerts) are implemented and tested locally in Docker but not yet deployed to the VM. Not validated with real agent traffic.
+**Status: security-hardened research prototype** — tests, evaluation reports and a locally tested production-style deployment. OIDC single sign-on, secret rotation and the operations layer (off-box audit, backups, e-mail alerts) are implemented and tested locally in Docker. Not validated with real agent traffic.
 
 Graduate project. The gateway sits between AI agents and sandboxed MCP tools, inspects every tool call, scores it across six independent security dimensions, and decides to allow, log, hold for a human or block — with an auditable explanation for every decision.
 
@@ -227,10 +227,10 @@ closed, applies to approved calls too, never changes decisions, and records coun
 
 ### Operations (`app/ops/`)
 
-An ops sidecar ships every audit row and the hash-chain heads to create-only, immutable storage outside the VM,
+An ops sidecar ships every audit row and the hash-chain heads to create-only, immutable storage outside the host,
 takes verified backups of the audit store and Redis, and e-mails the owner when an incident starts and when it clears
 (failed-login bursts, approval replays, integrity failures, backlog, failed backups). An outside watcher (Azure
-Function) reports a gateway that is down while the VM is running, never a VM stopped on purpose. Details:
+Function) reports a gateway that is down while its host is running, never a host stopped on purpose. Details:
 [`docs/operations.md`](docs/operations.md).
 
 ### MCP sandbox tools (`app/mcp/server.py`, `app/mcp/client.py`)
@@ -969,7 +969,7 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 * **Development mode trusts loopback clients.** Production mode requires keys. The frozen console sends no credentials; `deploy/production` provides the authenticating proxy (Basic Auth over TLS → one shared operator identity, so console actions are attributed to `console-operator`, not to a person). With `docker-compose.oidc.yml`, sign-in goes through OIDC single sign-on instead: actions are attributed to each person and separation of duties applies. This was tested locally with a Keycloak realm (`reports/identity_check_run.md`), not with a production identity provider.
 * **Audit store per host.** Shared state (sessions, approvals, rate limits) works across hosts with Redis, but each deployment volume keeps its own SQLite audit chain; the chain is unkeyed SHA-256 (detects edits by anyone who does not rewrite the rest of the chain). The ops sidecar ships each chain and its chain heads to a create-only off-box store, where an outside verifier checks them, so a rewrite on the host becomes visible off the host (`docs/operations.md`).
 * **CI runs on GitHub** (private repository; first run on GitHub-hosted x86-64 runners: test job 413 passed / 30 skipped, docker job passed). The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
-* **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic. OIDC sign-in, secret rotation and the operations layer were tested locally in Docker (`reports/identity_check_run.md`, `reports/operations_check.md`) but have not yet run on the Azure VM, real cloud storage or the outside watcher.
+* **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic. OIDC sign-in, secret rotation and the operations layer were tested locally in Docker (`reports/identity_check_run.md`, `reports/operations_check.md`) but have not run on real cloud infrastructure, real cloud storage or the outside watcher.
 
 ---
 
@@ -977,5 +977,5 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 
 * Measure the O cascade on real agent traffic, and its latency on a dedicated machine.
 * Recover `external_spray` recall lost to the session-boundary fix (e.g. boundary pairs only when the previous workflow completed normally).
-* Deploy OIDC sign-in and the operations layer to the Azure VM: real off-box storage, the outside watcher and e-mail alerts.
+* Deploy the gateway with OIDC sign-in and the operations layer on real infrastructure: real off-box storage, the outside watcher and e-mail alerts.
 * Reduce role-play false positives of the benchmark-enhanced classifiers.
