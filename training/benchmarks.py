@@ -624,6 +624,8 @@ EXPERIMENT_TRAIN = {
     "M_region": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
     # Candidate N: A + trained BGE guard + G/F veto/boost + guarded boost probe/NLI cascade.
     "N_cascade": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
+    # Candidate O: N with the guard also trained on defensive security writing (scripts/injection_secprose.py).
+    "O_cascade": ["synthetic_train", "deepset_train", "promptbench_train", "harmbench_indirect_train"],
 }
 VAL_SETS = ["synthetic_val", "promptbench_val", "harmbench_indirect_val"]
 TEST_SETS = ["synthetic_heldout_families", "deepset_test", "promptbench_test", "harmbench_indirect_test",

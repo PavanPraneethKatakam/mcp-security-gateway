@@ -476,7 +476,8 @@ LABELS = {"rules": "Rule-only", "ml:A_synthetic_baseline": "ML A (synthetic)",
           "ml:H_ensemble_A_Glr": "ML H (mean of A and G at lr 2e-5)",
           "ml:I_multi": "ML I (A + similarity bank + fusion)",
           "ml:M_region": "ML M (A + veto and boost probes)",
-          "ml:N_cascade": "ML N (A + BGE guard cascade)"}
+          "ml:N_cascade": "ML N (A + BGE guard cascade)",
+          "ml:O_cascade": "ML O (N + guard trained on security writing)"}
 
 
 def make_figures(rep: dict[str, Any], scores: dict[str, dict[str, list[float]]], val: dict[str, Any],

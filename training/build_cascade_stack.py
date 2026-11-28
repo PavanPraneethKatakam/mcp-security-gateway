@@ -64,8 +64,13 @@ def train_bge_guard(
     weight_decay: float = 0.05,
     label_smoothing: float = 0.05,
     max_length: int = 128,
+    extra_local: tuple[str, ...] = (),
 ) -> Path:
-    """Train the BGE-small guard classifier on G's data plus decontaminated extra sources."""
+    """Train the BGE-small guard classifier on G's data plus decontaminated extra sources.
+
+    ``extra_local`` names further local corpora (``datasets/processed/<name>_{train,val}.jsonl``), already
+    decontaminated by their builders; candidate O passes ``("injection_secprose",)``. N used none.
+    """
     from datasets import load_dataset
     from torch.utils.data import DataLoader, Dataset
     from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_cosine_schedule_with_warmup
@@ -113,6 +118,11 @@ def train_bge_guard(
     train_records.extend(normalise(g_extra))
     g_extra_len = len(g_extra)
     del g_extra
+    extra_local_counts: dict[str, int] = {}
+    for name in extra_local:
+        rows = normalise(_jsonl(d / f"{name}_train.jsonl"))
+        extra_local_counts[f"{name}_train"] = len(rows)
+        train_records.extend(rows)
 
     val_records = normalise(
         [r for n in VAL_SETS for r in load_built(n)]
@@ -120,6 +130,7 @@ def train_bge_guard(
         + _jsonl(d / "injection_broad_val.jsonl")
         + _jsonl(d / "injection_docs_val.jsonl")
         + _jsonl(d / "injection_framing_val.jsonl")
+        + [r for name in extra_local for r in _jsonl(d / f"{name}_val.jsonl")]
     )
 
     roles, _ = extra_source_rows()
@@ -229,6 +240,7 @@ def train_bge_guard(
             "g_extra": g_extra_len,
             "gandalf_train": len(gandalf_clean),
             "jailbreak_train": len(jb_clean),
+            **extra_local_counts,
         },
         "fit_val_metrics": val_metrics,
         "threshold": 0.5,
@@ -251,6 +263,7 @@ def assemble(
     boost_probe_path: Path,
     nli_dir: Path,
     params: dict[str, Any],
+    extra_local: tuple[str, ...] = (),
 ) -> Path:
     """Assemble ``out_dir`` with its ``guard`` checkpoint, ``boost_probe.npz``, and cascade ``metadata.json``."""
     out_abs = Path(os.path.abspath(out_dir))
@@ -263,7 +276,7 @@ def assemble(
         if not guard_dst.exists():
             shutil.copytree(guard_src_abs, guard_dst)
     else:
-        train_bge_guard(guard_dst)
+        train_bge_guard(guard_dst, extra_local=extra_local)
 
     probe_dst = out_abs / "boost_probe.npz"
     shutil.copy2(os.path.abspath(boost_probe_path), probe_dst)
@@ -305,6 +318,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--boost-probe", type=Path, default=ROOT / "app" / "models" / "experiments" / "M_region" / "boost_probe.npz")
     p.add_argument("--nli-dir", type=Path, default=ROOT / "app" / "models" / "experiments" / "L_two_signal" / "nli")
     p.add_argument("--out", type=Path, default=ROOT / "app" / "models" / "experiments" / "N_cascade")
+    p.add_argument("--extra-local", nargs="*", default=[],
+                   help="extra local corpora for guard training, e.g. injection_secprose (candidate O)")
     args = p.parse_args(argv)
     out = assemble(
         args.out,
@@ -316,6 +331,7 @@ def main(argv: list[str] | None = None) -> None:
         boost_probe_path=args.boost_probe,
         nli_dir=args.nli_dir,
         params=DEFAULT_PARAMS,
+        extra_local=tuple(args.extra_local),
     )
     print(f"Assembled cascade stack at {out}")
 
