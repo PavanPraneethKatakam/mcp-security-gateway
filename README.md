@@ -28,7 +28,7 @@ python scripts/build_hardneg.py
 
 # 4. Check it works: the seven attack scenarios, then the test suite
 python scripts/demo.py          # expect: 7/7 scenarios behaved as expected
-pytest -q                       # expect: 892 passed, 6 skipped, 3 xfailed (about 30 s)
+pytest -q                       # expect: 1111 passed, 10 skipped (about 2 minutes)
 
 # 5. Run the gateway and open the web console
 uvicorn app.main:app            # then open http://127.0.0.1:8000/
@@ -62,7 +62,7 @@ close to the reported one but not bit-identical across hardware.
 |---|---|
 | `python scripts/download_models.py --check` | `ok` for all three (model A, Isolation Forest, O cascade) |
 | `python scripts/demo.py` | `7/7 scenarios behaved as expected` (decisions in [section 15](#15-attack-scenarios)) |
-| `pytest -q` | `892 passed, 6 skipped, 3 xfailed`. The skips are optional corpora; the xfails are documented known limitations. Redis tests also skip when `redis-server` is not installed. |
+| `pytest -q` | `1111 passed, 10 skipped`. The skips need optional benchmark data and experiment corpora. Redis tests also skip when `redis-server` is not installed. With `--model-a-only` the three former known limitations run as strict xfails. |
 | `python scripts/evaluate.py --skip-benchmarks` | detection numbers equal to the committed `reports/evaluation*.md` |
 | `uvicorn app.main:app` | web console at `http://127.0.0.1:8000/`. Run the attack simulations from its *Attack simulations* tab. |
 
@@ -519,7 +519,7 @@ pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.
-With the trained models present and `redis-server` installed: **898 passed, 3 expected failures (`xfail`, documented known limitations)**. A fresh clone after the five reproduction steps gives **892 passed, 6 skipped, 3 xfailed**: the six skipped tests need the optional benchmark and extra corpora (`python scripts/setup.py --with-benchmarks`, `scripts/injection_broad.py`, `scripts/injection_docs.py`).
+With the trained models present and `redis-server` installed, a fresh clone after the five reproduction steps (2026-11-27, O cascade installed) gives **1111 passed, 10 skipped**: the ten skipped tests need the optional benchmark data and experiment corpora (`python scripts/setup.py --with-benchmarks`, `scripts/injection_broad.py`, `injection_docs.py`, `injection_framing.py`, `injection_secprose.py`). The three former strict xfails (two benign security documents, one paraphrase attack) pass with O; with model A alone (`--model-a-only`) they stay strict xfails.
 Without model weights (a fresh clone, as in CI), the classifier and built-benchmark tests skip; the Redis tests skip when `redis-server` is not installed. (Counts measured before the identity and operations work: 414 passed, 30 skipped without weights; 423 passed, 17 skipped, 3 xfailed inside the Docker image.)
 
 ---
