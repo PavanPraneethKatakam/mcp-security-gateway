@@ -194,7 +194,11 @@ class RuleBasedInjectionDetector:
 
 
 class MLInjectionClassifier:
-    """Lazy DistilBERT-based injection classifier with safe fallback behaviour."""
+    """Lazy DistilBERT-based injection classifier with safe fallback behaviour.
+
+    A model dir may instead hold only ``metadata.json``: an ``ensemble`` (mean of member dirs) or a ``stack``
+    (base classifier + sentence-embedding similarity bank, fused by a logistic layer).
+    """
 
     def __init__(self, model_dir: Path, max_length: int | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -208,6 +212,8 @@ class MLInjectionClassifier:
         self._available = False
         self._load_error: str | None = None
         self._metadata: dict[str, Any] = {}
+        self._members: list[MLInjectionClassifier] = []
+        self._stack: dict[str, Any] | None = None
         self._loaded = False
 
     def load(self) -> bool:
@@ -219,6 +225,8 @@ class MLInjectionClassifier:
 
             config_path = self.model_dir / "config.json"
             metadata_path = self.model_dir / "metadata.json"
+            if metadata_path.is_file() and not config_path.is_file():
+                return self._load_composite(metadata_path)
             if not config_path.is_file() or not metadata_path.is_file():
                 self._load_error = "model_dir missing config.json or metadata.json"
                 logger.warning("Prompt injection model unavailable: %s", self._load_error)
@@ -252,6 +260,252 @@ class MLInjectionClassifier:
                 )
                 return False
 
+    def _load_composite(self, metadata_path: Path) -> bool:
+        """Dispatch a config-less model dir on its metadata key: ``stack`` or ``ensemble``."""
+        try:
+            meta = json.loads(metadata_path.read_text())
+        except Exception:
+            meta = None
+        if isinstance(meta, dict) and "stack" in meta:
+            return self._load_stack(metadata_path)
+        return self._load_ensemble(metadata_path)
+
+    def _load_stack(self, metadata_path: Path) -> bool:
+        """A model dir whose metadata.json has a ``stack``: base classifier, sentence embedder and labelled
+        similarity bank (paths relative to the dir). ``mode`` "fusion" (default) fuses them by a logistic layer;
+        "override" keeps the base probability except in two margin zones (similarity.override). Every part must
+        load."""
+        try:
+            from app.security.similarity import LinearProbe, NLIScorer, SentenceEmbedder, SimilarityBank
+
+            self._metadata = json.loads(metadata_path.read_text())
+            cfg = self._metadata["stack"]
+            mode = cfg.get("mode", "fusion")
+            signal = cfg.get("signal", "bank")
+            if signal not in ("bank", "probe", "probe+nli", "region", "cascade"):
+                raise ValueError(f"unknown stack signal {signal!r}")
+            if signal == "region":
+                return self._load_region_stack(cfg)
+            if signal == "cascade":
+                return self._load_cascade_stack(cfg)
+            if signal in ("probe", "probe+nli") and mode != "override":
+                raise ValueError(f"stack signal {signal!r} needs mode 'override'")
+            if mode == "fusion":
+                weights = [float(w) for w in cfg["weights"]]
+                if len(weights) != 3:
+                    raise ValueError("stack weights must have three entries")
+                params: dict[str, Any] = {"weights": weights, "bias": float(cfg["bias"])}
+            elif mode == "override" and signal == "probe+nli":
+                def threshold(key: str) -> float | None:
+                    return None if cfg.get(key) is None else float(cfg[key])
+
+                zones = {k: threshold(k) for k in ("veto_a", "veto_b", "boost_a", "boost_b")}
+                if (zones["veto_a"] is None) != (zones["veto_b"] is None):
+                    raise ValueError("stack veto_a and veto_b must both be set or both be null")
+                if (zones["boost_a"] is None) != (zones["boost_b"] is None):
+                    raise ValueError("stack boost_a and boost_b must both be set or both be null")
+                if zones["veto_a"] is not None and zones["boost_a"] is not None and zones["veto_a"] >= zones["boost_a"]:
+                    raise ValueError("stack veto_a must be below boost_a")
+                if not isinstance(cfg["hypothesis"], str) or not cfg["hypothesis"].strip():
+                    raise ValueError("stack hypothesis must be a non-empty string")
+                params = zones | {"veto_cap": float(cfg["veto_cap"]), "boost_floor": float(cfg["boost_floor"])}
+            elif mode == "override":
+                def margin(key: str) -> float | None:
+                    return None if cfg.get(key) is None else float(cfg[key])
+
+                veto_margin, boost_margin = margin("veto_margin"), margin("boost_margin")
+                if veto_margin is not None and boost_margin is not None and veto_margin >= boost_margin:
+                    raise ValueError("stack veto_margin must be below boost_margin")
+                params = {"veto_margin": veto_margin, "veto_cap": float(cfg["veto_cap"]),
+                          "boost_margin": boost_margin, "boost_floor": float(cfg["boost_floor"])}
+            else:
+                raise ValueError(f"unknown stack mode {mode!r}")
+            base = MLInjectionClassifier((self.model_dir / cfg["classifier"]).resolve())
+            if not base.load():
+                raise RuntimeError(f"stack base classifier failed to load: {base.load_error}")
+            embedder = SentenceEmbedder(
+                (self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128))
+            )
+            embedder.load()
+            bank = probe = nli = None
+            if signal in ("probe", "probe+nli"):
+                probe = LinearProbe.load(self.model_dir / cfg["probe"])
+            else:
+                bank = SimilarityBank.load(self.model_dir / cfg["bank"])
+            if signal == "probe+nli":
+                nli = NLIScorer((self.model_dir / cfg["nli"]).resolve(), cfg["hypothesis"],
+                                int(cfg.get("nli_max_length", 256)))
+                nli.load()
+            self._stack = {
+                "base": base, "embedder": embedder, "bank": bank, "probe": probe, "nli": nli, "signal": signal,
+                "k": int(cfg.get("k", 0)) if probe is not None else int(cfg["k"]), "mode": mode, **params,
+            }
+            self.max_length = base.max_length
+            self._available, self._load_error = True, None
+            return True
+        except Exception as exc:
+            self._available, self._stack = False, None
+            self._load_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("Failed to load prompt injection stack from %s: %s", self.model_dir, self._load_error)
+            return False
+
+    def _load_region_stack(self, cfg: dict[str, Any]) -> bool:
+        """Candidate M stack (signal "region"): base classifier, embedder, a veto probe for the flagged side and a
+        boost probe for the cleared side, and optionally an NLI scorer for the second boost route. Raises on any
+        invalid or missing part (the caller records the error)."""
+        from app.security.similarity import LinearProbe, NLIScorer, SentenceEmbedder
+
+        if cfg.get("mode") != "override":
+            raise ValueError("stack signal 'region' needs mode 'override'")
+
+        def threshold(key: str) -> float | None:
+            return None if cfg.get(key) is None else float(cfg[key])
+
+        params = {k: threshold(k) for k in ("veto_a", "boost_a", "boost_pre", "boost_n")}
+        if (params["boost_pre"] is None) != (params["boost_n"] is None):
+            raise ValueError("stack boost_pre and boost_n must both be set or both be null")
+        if params["boost_pre"] is not None and params["boost_a"] is not None and params["boost_pre"] > params["boost_a"]:
+            raise ValueError("stack boost_pre must not be above boost_a")
+        base = MLInjectionClassifier((self.model_dir / cfg["classifier"]).resolve())
+        if not base.load():
+            raise RuntimeError(f"stack base classifier failed to load: {base.load_error}")
+        embedder = SentenceEmbedder((self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128)))
+        embedder.load()
+        nli = None
+        if params["boost_pre"] is not None:
+            if not isinstance(cfg.get("hypothesis"), str) or not cfg["hypothesis"].strip():
+                raise ValueError("stack hypothesis must be a non-empty string")
+            nli = NLIScorer((self.model_dir / cfg["nli"]).resolve(), cfg["hypothesis"], int(cfg.get("nli_max_length", 256)))
+            nli.load()
+        self._stack = {
+            "base": base, "embedder": embedder, "bank": None, "probe": None, "nli": nli, "signal": "region",
+            "veto_probe": LinearProbe.load(self.model_dir / cfg["veto_probe"]),
+            "boost_probe": LinearProbe.load(self.model_dir / cfg["boost_probe"]),
+            "k": 0, "mode": "override", **params,
+            "veto_cap": float(cfg["veto_cap"]), "boost_floor": float(cfg["boost_floor"]),
+        }
+        self.max_length = base.max_length
+        self._available, self._load_error = True, None
+        return True
+
+    def _load_cascade_stack(self, cfg: dict[str, Any]) -> bool:
+        """Candidate N stack (signal "cascade"): short-circuited classifier and probe/NLI cascade."""
+        from app.security.similarity import LinearProbe, NLIScorer, SentenceEmbedder
+
+        if cfg.get("mode") != "override":
+            raise ValueError("stack signal 'cascade' needs mode 'override'")
+
+        def threshold(key: str) -> float | None:
+            return None if cfg.get(key) is None else float(cfg[key])
+
+        def load_clf(key: str) -> MLInjectionClassifier:
+            clf = MLInjectionClassifier((self.model_dir / cfg[key]).resolve())
+            if not clf.load():
+                raise RuntimeError(f"cascade {key} classifier failed to load: {clf.load_error}")
+            return clf
+
+        boost_a, boost_pre, boost_n = threshold("boost_a"), threshold("boost_pre"), threshold("boost_n")
+        if (boost_pre is None) != (boost_n is None):
+            raise ValueError("stack boost_pre and boost_n must both be set or both be null")
+        if boost_pre is not None and boost_a is not None and boost_pre > boost_a:
+            raise ValueError("stack boost_pre must not be above boost_a")
+
+        base = load_clf("classifier")
+        guard = load_clf("guard")
+        veto_primary = load_clf("veto_primary")
+        veto_confirm = load_clf("veto_confirm")
+        embedder = SentenceEmbedder((self.model_dir / cfg["embedder"]).resolve(), int(cfg.get("embedder_max_length", 128)))
+        embedder.load()
+        nli = None
+        if boost_pre is not None:
+            if not isinstance(cfg.get("hypothesis"), str) or not cfg["hypothesis"].strip():
+                raise ValueError("stack hypothesis must be a non-empty string")
+            nli = NLIScorer((self.model_dir / cfg["nli"]).resolve(), cfg["hypothesis"], int(cfg.get("nli_max_length", 256)))
+            nli.load()
+        self._stack = {
+            "base": base, "guard": guard, "veto_primary": veto_primary, "veto_confirm": veto_confirm,
+            "embedder": embedder, "bank": None, "probe": None, "nli": nli, "signal": "cascade",
+            "boost_probe": LinearProbe.load((self.model_dir / cfg["boost_probe"]).resolve()),
+            "k": 0, "mode": "override",
+            "veto_g_strict": float(cfg["veto_g_strict"]), "veto_f_strict": float(cfg["veto_f_strict"]),
+            "veto_guard": float(cfg["veto_guard"]), "veto_g": float(cfg["veto_g"]),
+            "boost_guard": float(cfg["boost_guard"]), "boost_g": float(cfg["boost_g"]), "boost_f": float(cfg["boost_f"]),
+            "boost_a": boost_a, "boost_pre": boost_pre, "boost_n": boost_n,
+            "veto_cap": float(cfg["veto_cap"]), "boost_floor": float(cfg["boost_floor"]),
+        }
+        self.max_length = base.max_length
+        self._available, self._load_error = True, None
+        return True
+
+    def _predict_cascade(self, texts: list[str], base_probs: list[float]) -> list[float]:
+        import numpy as np
+
+        from app.security.similarity import cascade_override
+
+        st = self._stack
+        pa = np.asarray(base_probs, dtype=np.float64)
+        pgd = np.asarray(st["guard"].predict_proba(texts), dtype=np.float64)
+        n_items = len(pa)
+        pg = np.full(n_items, np.nan, dtype=np.float64)
+        pf = np.full(n_items, np.nan, dtype=np.float64)
+        zb = np.full(n_items, np.nan, dtype=np.float64)
+        nli_scores = np.full(n_items, np.nan, dtype=np.float64)
+
+        veto_idx = np.flatnonzero(pa >= 0.5)
+        if len(veto_idx):
+            pg[veto_idx] = st["veto_primary"].predict_proba([texts[i] for i in veto_idx])
+            confirm_idx = veto_idx[pg[veto_idx] < st["veto_g_strict"]]
+            if len(confirm_idx):
+                pf[confirm_idx] = st["veto_confirm"].predict_proba([texts[i] for i in confirm_idx])
+
+        boost_idx = np.flatnonzero((pa < 0.5) & (pgd >= st["boost_guard"]))
+        if len(boost_idx):
+            pg[boost_idx] = st["veto_primary"].predict_proba([texts[i] for i in boost_idx])
+            f_idx = boost_idx[pg[boost_idx] >= st["boost_g"]]
+            if len(f_idx):
+                pf[f_idx] = st["veto_confirm"].predict_proba([texts[i] for i in f_idx])
+            cls_boosted = (pg[boost_idx] >= st["boost_g"]) & (pf[boost_idx] >= st["boost_f"])
+            probe_idx = boost_idx[~cls_boosted]
+            if len(probe_idx):
+                emb = st["embedder"].embed([texts[i] for i in probe_idx])
+                zb[probe_idx] = st["boost_probe"].logits(emb)
+                if st["nli"] is not None:
+                    need = zb[probe_idx] >= st["boost_pre"]
+                    if st["boost_a"] is not None:
+                        need &= zb[probe_idx] < st["boost_a"]
+                    nli_idx = probe_idx[need]
+                    if len(nli_idx):
+                        nli_scores[nli_idx] = st["nli"].scores([texts[i] for i in nli_idx])
+
+        return cascade_override(
+            pa, pgd, pg, pf, zb, nli_scores,
+            veto_g_strict=st["veto_g_strict"], veto_f_strict=st["veto_f_strict"],
+            veto_guard=st["veto_guard"], veto_g=st["veto_g"],
+            boost_guard=st["boost_guard"], boost_g=st["boost_g"], boost_f=st["boost_f"],
+            boost_a=st["boost_a"], boost_pre=st["boost_pre"], boost_n=st["boost_n"],
+            veto_cap=st["veto_cap"], boost_floor=st["boost_floor"],
+        )
+
+    def _load_ensemble(self, metadata_path: Path) -> bool:
+        """A model dir whose metadata.json lists ``ensemble`` member dirs (relative to it) and no weights: the
+        probability is the mean of the members' probabilities. Every member must load, or ML is unavailable."""
+        try:
+            self._metadata = json.loads(metadata_path.read_text())
+            members = self._metadata["ensemble"]
+            if not isinstance(members, list) or len(members) < 2:
+                raise ValueError("ensemble needs at least two member dirs")
+            self._members = [MLInjectionClassifier((self.model_dir / m).resolve()) for m in members]
+            failed = [str(m.model_dir) for m in self._members if not m.load()]
+            if failed:
+                raise RuntimeError(f"ensemble members failed to load: {failed}")
+            self._available, self._load_error = True, None
+            return True
+        except Exception as exc:
+            self._available, self._members = False, []
+            self._load_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("Failed to load prompt injection ensemble from %s: %s", self.model_dir, self._load_error)
+            return False
+
     @property
     def available(self) -> bool:
         return self._available
@@ -278,6 +532,59 @@ class MLInjectionClassifier:
             raise RuntimeError(f"Model not available: {self._load_error}")
         if not texts:
             return []
+        if self._stack is not None:
+            from app.security.similarity import fuse, fusion_features, override, two_signal_override
+
+            st = self._stack
+            p = st["base"].predict_proba(texts)
+            if st["signal"] == "cascade":
+                return self._predict_cascade(texts, p)
+            emb = st["embedder"].embed(texts)
+            if st["signal"] == "region":
+                import numpy as np
+
+                from app.security.similarity import region_override
+
+                pa = np.asarray(p, dtype=np.float64)
+                zv, zb = st["veto_probe"].logits(emb), st["boost_probe"].logits(emb)
+                n = np.full(len(pa), np.nan, dtype=np.float64)
+                if st["nli"] is not None:   # the NLI model runs only where it can decide the outcome
+                    need = (pa < 0.5) & (zb >= st["boost_pre"])
+                    if st["boost_a"] is not None:
+                        need &= zb < st["boost_a"]
+                    idx = np.flatnonzero(need)
+                    if len(idx):
+                        n[idx] = st["nli"].scores([texts[i] for i in idx])
+                return region_override(p, zv, zb, n, st["veto_a"], st["boost_a"], st["boost_pre"], st["boost_n"],
+                                       st["veto_cap"], st["boost_floor"])
+            if st["probe"] is not None:   # the probe logit is the margin: sims = [z, 0]
+                import numpy as np
+
+                z = st["probe"].logits(emb)
+                sims = np.column_stack([z, np.zeros(len(z), dtype=z.dtype)])
+            else:
+                sims = st["bank"].features(emb, st["k"])
+            if st["signal"] == "probe+nli":
+                import numpy as np
+
+                va, ba = st["veto_a"], st["boost_a"]
+                in_zone = np.zeros(len(z), dtype=bool)
+                if va is not None:
+                    in_zone |= z <= va
+                if ba is not None:
+                    in_zone |= z >= ba
+                n = np.full(len(z), np.nan, dtype=np.float64)
+                idx = np.flatnonzero(in_zone)
+                if len(idx):   # the NLI model runs only on texts already inside a probe zone
+                    n[idx] = st["nli"].scores([texts[i] for i in idx])
+                return two_signal_override(p, z, n, va, st["veto_b"], ba, st["boost_b"],
+                                           st["veto_cap"], st["boost_floor"])
+            if st["mode"] == "override":
+                return override(p, sims, st["veto_margin"], st["veto_cap"], st["boost_margin"], st["boost_floor"])
+            return fuse(fusion_features(p, sims), st["weights"], st["bias"])
+        if self._members:
+            per = [m.predict_proba(texts) for m in self._members]
+            return [sum(ps) / len(ps) for ps in zip(*per)]
 
         import torch
 
@@ -386,6 +693,7 @@ class PromptInjectionDetector:
     ``mode="ml"`` with a loaded model: score = 1 - (1 - p_ml) * (1 - rule_score) (noisy-OR), where
     p_ml is the maximum classifier probability over model-sized segments and rule_score the maximum
     rule score over rule chunks.
+    The ML model may be a plain classifier, an ensemble or a similarity-fusion stack (see MLInjectionClassifier).
     ``mode="ml"`` without a usable model: rule score, method "fallback".
     ``mode="rules"``: rule score only (the baseline; unchanged by the segmenting above).
 

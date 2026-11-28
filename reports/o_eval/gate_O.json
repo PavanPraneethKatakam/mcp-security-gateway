@@ -1,0 +1,25 @@
+{
+  "promote": true,
+  "conditions": [
+    {
+      "name": "benign_fpr",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "name": "recall",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "name": "xfails",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "name": "gateway_fpr",
+      "passed": true,
+      "detail": "ok"
+    }
+  ]
+}

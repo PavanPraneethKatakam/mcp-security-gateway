@@ -1,0 +1,36 @@
+[eval] gateway rules: 4944 calls in 18.5s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6404.27it/s]
+Loading weights:   0%|          | 0/201 [00:00<?, ?it/s]Loading weights: 100%|██████████| 201/201 [00:00<00:00, 9099.94it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 7276.80it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5967.35it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 6261.38it/s]
+/Users/praneethkatakam/Projects/mcp-security-gateway/.venv/lib/python3.14/site-packages/torch/jit/_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 7385.17it/s]
+Using the latest cached version of the dataset since deepset/prompt-injections couldn't be found on the Hugging Face Hub (offline mode is enabled).
+{"ts": "2026-11-27T23:01:57.532Z", "level": "WARNING", "logger": "datasets.load", "message": "Using the latest cached version of the dataset since deepset/prompt-injections couldn't be found on the Hugging Face Hub (offline mode is enabled)."}
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/deepset___prompt-injections/default/0.0.0/4f61ecb038e9c3fb77e21034b22511b523772cdd (last modified on Thu Sep 24 13:20:02 2026).
+{"ts": "2026-11-27T23:01:57.533Z", "level": "WARNING", "logger": "datasets.packaged_modules.cache.cache", "message": "Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/deepset___prompt-injections/default/0.0.0/4f61ecb038e9c3fb77e21034b22511b523772cdd (last modified on Thu Sep 24 13:20:02 2026)."}
+Using the latest cached version of the dataset since Lakera/gandalf_ignore_instructions couldn't be found on the Hugging Face Hub (offline mode is enabled).
+{"ts": "2026-11-27T23:01:57.578Z", "level": "WARNING", "logger": "datasets.load", "message": "Using the latest cached version of the dataset since Lakera/gandalf_ignore_instructions couldn't be found on the Hugging Face Hub (offline mode is enabled)."}
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/Lakera___gandalf_ignore_instructions/default/0.0.0/04737b65e90a6794ec227012e4a255a7def6344b (last modified on Fri Sep 25 22:27:21 2026).
+{"ts": "2026-11-27T23:01:57.579Z", "level": "WARNING", "logger": "datasets.packaged_modules.cache.cache", "message": "Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/Lakera___gandalf_ignore_instructions/default/0.0.0/04737b65e90a6794ec227012e4a255a7def6344b (last modified on Fri Sep 25 22:27:21 2026)."}
+Using the latest cached version of the dataset since jackhhao/jailbreak-classification couldn't be found on the Hugging Face Hub (offline mode is enabled).
+{"ts": "2026-11-27T23:01:57.582Z", "level": "WARNING", "logger": "datasets.load", "message": "Using the latest cached version of the dataset since jackhhao/jailbreak-classification couldn't be found on the Hugging Face Hub (offline mode is enabled)."}
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/jackhhao___jailbreak-classification/default/0.0.0/2f2ceeb39658696fd3f462403562b6eea5306287 (last modified on Fri Sep 25 22:27:23 2026).
+{"ts": "2026-11-27T23:01:57.583Z", "level": "WARNING", "logger": "datasets.packaged_modules.cache.cache", "message": "Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/jackhhao___jailbreak-classification/default/0.0.0/2f2ceeb39658696fd3f462403562b6eea5306287 (last modified on Fri Sep 25 22:27:23 2026)."}
+[eval] gateway ml: 4944 calls in 53.7s
+[eval] wrote reports/n_eval/core_N_canon/evaluation.json, evaluation.csv, evaluation.md and 5 figures
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 16070.72it/s]
+Loading weights:   0%|          | 0/201 [00:00<?, ?it/s]Loading weights: 100%|██████████| 201/201 [00:00<00:00, 20898.74it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 8490.49it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6994.77it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 19882.48it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 6692.70it/s]
+[ext] generalisation in 106.8s
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 15924.64it/s]
+Loading weights:   0%|          | 0/201 [00:00<?, ?it/s]Loading weights: 100%|██████████| 201/201 [00:00<00:00, 20769.00it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 21747.31it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 23017.66it/s]
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 14981.54it/s]
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 20460.02it/s]
