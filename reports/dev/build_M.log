@@ -1,0 +1,29 @@
+Using the latest cached version of the dataset since Lakera/gandalf_ignore_instructions couldn't be found on the Hugging Face Hub (offline mode is enabled).
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/Lakera___gandalf_ignore_instructions/default/0.0.0/04737b65e90a6794ec227012e4a255a7def6344b (last modified on Fri Sep 25 22:27:21 2026).
+Using the latest cached version of the dataset since Lakera/gandalf_ignore_instructions couldn't be found on the Hugging Face Hub (offline mode is enabled).
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/Lakera___gandalf_ignore_instructions/default/0.0.0/04737b65e90a6794ec227012e4a255a7def6344b (last modified on Fri Sep 25 22:27:21 2026).
+Using the latest cached version of the dataset since jackhhao/jailbreak-classification couldn't be found on the Hugging Face Hub (offline mode is enabled).
+Found the latest cached dataset configuration 'default' at /Users/praneethkatakam/.cache/huggingface/datasets/jackhhao___jailbreak-classification/default/0.0.0/2f2ceeb39658696fd3f462403562b6eea5306287 (last modified on Fri Sep 25 22:27:23 2026).
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|██████████| 199/199 [00:00<00:00, 6032.66it/s]
+/Users/praneethkatakam/Projects/mcp-security-gateway/.venv/lib/python3.14/site-packages/torch/jit/_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+Loading weights:   0%|          | 0/202 [00:00<?, ?it/s]Loading weights: 100%|██████████| 202/202 [00:00<00:00, 7121.48it/s]
+Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 7267.58it/s]
+[stack] training rows: 10054 {'synthetic_train': 3732, 'deepset_train': 183, 'promptbench_train': 1614, 'harmbench_indirect_train': 288, 'injection_hardneg_train': 806, 'injection_broad_train': 1756, 'injection_docs_train': 238, 'injection_framing_train': 660, 'gandalf_train': 776, 'jailbreak_train': 1}; fit rows: 1072 {'injection_val': 197, 'injection_hardneg_val': 38, 'injection_broad_val': 95, 'injection_docs_val': 35, 'injection_framing_val': 77, 'promptbench_val': 286, 'harmbench_indirect_val': 110, 'deepset_train_fit': 184, 'gandalf_val_fit': 47, 'jailbreak_train_fit': 3}
+[stack] embedded 32/10054
+[stack] embedded 1632/10054
+[stack] embedded 3232/10054
+[stack] embedded 4832/10054
+[stack] embedded 6432/10054
+[stack] embedded 8032/10054
+[stack] embedded 9632/10054
+[stack] embedded 32/1072
+[stack] NLI fit rows: 113/113
+[stack] NLI training rows: 256/816
+[stack] NLI training rows: 512/816
+[stack] NLI training rows: 768/816
+[stack] NLI training rows: 816/816
+[stack] thresholds: {"veto_a": -4.298293590545654, "boost_a": 4.14307975769043, "boost_pre": 0.0, "boost_n": 1.30419921875}
+[stack] fit rows, A vs M: {"attacks": 338, "benign": 734, "recall_A": 0.8372781065088757, "recall_M": 0.8875739644970414, "fpr_A": 0.0885558583106267, "fpr_M": 0.0653950953678474, "false_alarms_removed": 17, "misses_caught": 17, "detections_lost": 0, "new_false_alarms": 0}
+[stack] training rows out of fold, A vs M: {"attacks": 3769, "benign": 6285, "recall_A": 0.8821968691960732, "recall_M": 0.9408331122313611, "fpr_A": 0.08607796340493237, "fpr_M": 0.06364359586316627, "false_alarms_removed": 141, "misses_caught": 221, "detections_lost": 0, "new_false_alarms": 0}
+[stack] wrote app/models/experiments/M_region

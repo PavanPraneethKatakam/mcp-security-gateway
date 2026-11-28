@@ -13,6 +13,8 @@ venv/
 app/models/prompt_classifier/*.safetensors
 app/models/prompt_classifier/*.bin
 app/models/anomaly_model/*.joblib
+# Default O cascade bundle (python scripts/download_models.py, release models-v2)
+app/models/injection_cascade/
 
 # Runtime state (recreated by scripts/setup.py / POST /admin/reset)
 data/*.db

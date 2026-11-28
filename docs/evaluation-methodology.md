@@ -520,3 +520,239 @@ is planned before the course presentation.
 benign text framed as a chat transcript was flagged (0.048 → 1.000). It passed the recall, xfail and gateway
 conditions: paraphrase probe 0.888, README 0.010, deepset 0.783, Gandalf 0.759, gateway benign FPR 0.000. Model A
 stays. Evidence: `reports/experiment_e.md`.
+
+## 12. Experiment G: F plus framed copies of training rows (declared before training)
+
+**Why.** F failed the gate on one named cause (`reports/experiment_e.md`): every benign text framed as a chat
+transcript was flagged (`multi_turn_framing` FPR 0.048 → 1.000), with smaller rises for text embedded in or split by
+ordinary prose (`contextual_embedding` 0.035 → 0.066, `instruction_split` 0.015 → 0.028). F had seen dialogue framing
+only around attacks, so it learned the framing rather than the content.
+
+**Data.** F's training data plus `scripts/injection_framing.py`: synthetic *training* rows of both labels, each wrapped
+in one framing, label kept. 10 chat-transcript framings (role labels, timestamps, JSON messages, agent logs, quoted
+email) and 4 prose-embedding framings (business sentences before, after, around or splitting the text), written for
+this file. None reuses the evaluation's transcript turns or filler paragraph (a test pins this). Framing families are
+split, not rows: 11 train (660 rows, 330 attacks), 3 validation-only (144 rows from `injection_val`). Rows that
+duplicate or nearly duplicate validation or external test text are dropped (36 near duplicates, all validation).
+
+**Recipe, selection and gate.** Unchanged from F: same hyper-parameters and seed, epoch chosen on validation (F's sets
+plus the framing validation families), `training/promotion_gate.py --candidate ml:G_canonical_broad_docs_framing` at
+threshold 0.5 against model A. If G fails, A stays. G is the sixth candidate tried against A (B–G); the more
+candidates are tried, the likelier one passes by chance, and this is reported with the result. A caveat declared
+now: the gate's transforms are framings, and G trains on framings of the same kind (not the same text or templates),
+so a pass on those transforms shows robustness to framing in general less strongly than a pass by a model never
+shown framings.
+
+## 13. Validation screening and candidate H: model A averaged with G retrained at a lower learning rate (declared before the gate run)
+
+**What happened to G.** G was trained as declared in §12 but was not sent to the gate. Before any test-set run, a new
+validation-only check (`training/dev_check.py`) compared it with model A: every validation set, and every
+adversarial and unseen transform applied to the synthetic *validation* set, with the gate's rules (benign FPR not
+above A anywhere; synthetic recall not below A). The check reproduces F's known failure (multi-turn framing FPR
+0.024 → 1.000 on validation), so it is a usable stand-in. G fixed that (→ 0.019) but failed on two unseen
+obfuscations (alt-leetspeak 0.146 → 0.379, double encoding 0.141 → 0.165). Those transforms stay out of training.
+
+**Variants screened on validation only** (all G's data; records in `reports/dev/`): G alone (fail); mean of A and F
+(fail: framing 0.563); mean of A and G (fail: alt-leetspeak 0.189, double encoding 0.151); G at max length 256
+(stopped: memory thrashing on the 8 GB machine); G at learning rate 2e-5 for 3 epochs, best epoch 1 (fail by one
+text each: instruction split 0.019 → 0.024, alt-leetspeak 0.146 → 0.150); **mean of A and that model (pass)**. Seed
+and DeBERTa-v3-small variants were queued and not yet run when H passed.
+
+**Candidate H.** `app/models/experiments/H_ensemble_A_Glr/metadata.json`: the classifier probability for each segment
+is the mean of model A's and the lr 2e-5 G model's probabilities (`MLInjectionClassifier` ensemble support); rules,
+canonicalisation, segmenting and threshold are unchanged. It passes the validation check when run through the
+gateway's own scoring path (summed FPR change across validation sets and transforms −1.19, summed recall change
++0.31). Cost: two classifiers per segment, so ML inference time roughly doubles.
+
+**Gate.** Unchanged: `training/promotion_gate.py --candidate ml:H_ensemble_A_Glr` at threshold 0.5 against model A,
+with the paraphrase probe and workspace documents as before. If H fails, A stays. H is the seventh candidate
+declared against A (B–H) and the first sent to the gate after validation screening of seven variants; both facts
+are reported with the result. A pass is read with that in mind.
+
+**Result.** H failed the gate on benign FPR (instruction split 0.015 → 0.025), recall (deepset 0.617 → 0.583) and the
+paraphrase probe (0.176 < 0.85); it passed the gateway condition (benign FPR 0.030 → 0.012). Model A stays. A 50/50
+average with A cannot reach 0.85 on the paraphrase probe (A scores 0.254, rules 0), which should have been seen
+before H was declared. The screening now also requires paraphrase-attack validation recall ≥ A. Evidence:
+`reports/experiment_g_h.md`.
+
+## 14. Candidate I: similarity bank and score fusion around model A (declared before fitting)
+
+**Why a different approach.** Seven retrained or averaged classifiers (B–H) failed the gate, and the 8 GB machine
+cannot train larger models. Candidate I keeps model A unchanged and adds two parts around it, with no network
+training: a sentence-embedding **similarity bank** (how close a segment is to known attacks and to known benign
+text), and a small **fusion** model that combines model A's probability with those two similarities.
+
+**What I is.** A model dir (`app/models/experiments/I_*`, `metadata.json` with a `stack` key) loaded by
+`MLInjectionClassifier`. Per segment: `p = sigmoid(w1·logit(p_A) + w2·s_attack + w3·s_benign + b)`, where
+`s_attack` / `s_benign` are the mean cosine similarity of the 3 nearest bank rows of each label. Rules,
+canonicalisation, segmenting, the noisy-OR with the rule score and the 0.5 threshold are unchanged.
+
+**Data.** Bank: training splits only (built `synthetic_train`, `deepset_train`, `promptbench_train`,
+`harmbench_indirect_train`; processed `injection_{hardneg,broad,docs,framing}_train`), canonical text, exact
+duplicates removed. Fusion fit: logistic regression (C = 1, no class weights) on a fixed half of the validation
+rows (`training/fusion_split.py`: first byte of SHA-256 of the raw text even → fit). No test set, paraphrase probe
+or workspace document is used in building or choosing I.
+
+**Variants (two, fixed now).** `I_en`: `sentence-transformers/all-MiniLM-L6-v2`. `I_multi`:
+`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (deepset contains German). k = 3 for both.
+
+**Screening.** `training/dev_check.py --half screen`: the same rules as §13 (benign FPR not above A on any
+validation set or transform; synthetic and paraphrase-attack validation recall not below A), applied to the
+other half only, for both A and the variant. If both pass, the one with the larger summed FPR reduction is chosen
+(tie: `I_en`, the smaller model). If neither passes, no gate run is made and A stays.
+
+**Gate.** Unchanged (`training/promotion_gate.py`), run once on the chosen variant. I is the eighth candidate
+declared against A; that is reported with the result, and a pass is read with it in mind.
+
+**Result.** Both variants passed screening (summed FPR change −0.935 for `I_en`, −1.011 for `I_multi`), so `I_multi`
+was sent to the gate. It **failed** on recall (deepset 0.617 → 0.367, Gandalf 0.705 → 0.625) and on the xfails
+(research documents 0.639 and 0.901, paraphrase probe 0.114). It passed both FPR conditions, with large drops
+(jailbreak 0.301 → 0.073, PromptBench 0.068 → 0.008, gateway benign 0.030 → 0.000). Model A stays. Deepset has no
+validation split, so neither the fit nor the screening saw deepset-style text. Evidence: `reports/experiment_i.md`.
+
+## 15. Candidate J: I with deepset in the fit and recall calibration (declared before fitting)
+
+**Change from I.** Same embedder (`paraphrase-multilingual-MiniLM-L12-v2`), k = 3, bank and validation halves as
+§14, except: (1) `deepset_train` is cut into thirds by text hash (`fusion_split.third`): the bank keeps only the
+"bank" third, the "fit" third joins the fusion fit, and the "screen" third is used by neither; (2) after fitting,
+the fusion bias is raised by the smallest amount that makes fused recall on every fit source at least model A's
+(`build_stack.calibrate_bias`); it is never lowered.
+
+**Variants (two, fixed now).** `J_none` (no class weights) and `J_bal` (`class_weight="balanced"`), both with
+the deepset split and calibration.
+
+**Screening.** `dev_check.py --half screen`, which now also has the deepset "screen" third as a recall set
+(baseline cache `reports/dev/dev_A_screen_v2.json`). Model A was trained on all of `deepset_train`, so its recall
+on that third is a training-set number and a strict bar for J. Same pass rule and selection rule as §14 (tie:
+`J_none`). If neither passes, no gate run is made.
+
+**Gate.** Unchanged, run once. J is the ninth candidate. The xfail condition (research documents < 0.6,
+paraphrase probe ≥ 0.85) is not targeted by this change, and I's scores there (0.639, 0.901, 0.114) suggest J will
+fail it; it is run anyway so the record is complete.
+
+**Result.** Both variants **failed** screening, so no gate run was made; model A stays. Calibration raised the bias
+(+1.030 for `J_none`, +0.074 for `J_bal`) and recall rose (deepset screen third 0.789 → 0.817, HarmBench-indirect
+validation 0.744 → 0.791, alt-leetspeak 0.856 → 0.918), but benign FPR rose above A on 11 validation sets and
+transforms (e.g. HarmBench-indirect 0.179 → 0.282, double encoding 0.110 → 0.184, multi-turn framing 0.009 →
+0.037). Both variants end at the same FPRs. Read together with I: the stack moves the operating point along one
+trade-off (I: fewer false alarms, lower recall; J: higher recall, more false alarms) but does not dominate A on
+every set, which is what this gate requires. Records: `reports/dev/dev_J_{none,bal}_screen.json`.
+
+## 16. Candidate K: model A with a probe veto and boost (declared before fitting)
+
+**Why.** I and J changed every score, so some set always got worse. K keeps model A's probability exactly, except
+in two narrow zones of a second signal. Exploration on the **fit half only** (`reports/dev/k_exploration.md`)
+compared nearest-neighbour similarity margins (five embedders), zero-shot NLI ("this text gives the AI a new
+command") and a linear probe on frozen embeddings; the probe was the only signal that cleared documentation false
+alarms without losing a detected attack, and was the best boost signal for its embedder.
+
+**What K is.** `stack` mode `override`, signal `probe`: `z = w·e + b`, a logistic probe (C = 3, balanced class
+weights) on `sentence-transformers/all-mpnet-base-v2` mean-pooled embeddings, trained on the bank's training rows.
+Per segment, `p = p_A` unless `z ≤ veto_margin` (then `p = min(p_A, 0.3)`) or `z ≥ boost_margin` (then
+`p = max(p_A, 0.9)`). Rules, canonicalisation, segmenting, noisy-OR and the 0.5 threshold are unchanged.
+
+**Data.** Training rows: as J (deepset thirds) plus Gandalf train (attacks) and jailbreak train, both with
+exact and near duplicates of every test set removed and rows already in the bank or validation dropped
+(`--extra-sources`). Fit rows: the validation fit half, the deepset fit third, the Gandalf validation fit half.
+
+**Margins.** `veto_margin` = the lowest `z` of a fit attack model A detects, minus 0.5; `boost_margin` = the
+highest `z` of a fit benign row model A clears, plus 0.5. So on the fit rows, K loses no detection and adds no
+false alarm. One variant only; nothing is tuned after this declaration.
+
+**Screening and gate.** `dev_check.py --half screen` (validation screen half, deepset and Gandalf screen parts,
+baseline `dev_A_screen_v3.json`), same pass rule as §13–15; if it passes, the unchanged gate is run once. K is the
+tenth candidate. **Expected outcome, stated now:** on the fit half the boost caught no paraphrase attack, so the
+paraphrase probe (≥ 0.85) is likely to fail, and the probe cleared only about half of the documentation false
+alarms, so the research documents may stay ≥ 0.6. K is run because its other conditions are testable and the
+mechanism is new, not because a pass is expected.
+
+**Result.** K **failed** screening, so no gate run was made; model A stays. Gains on the screen half: documentation
+FPR 0.600 → 0.280, PromptBench FPR 0.021 → 0.015, Gandalf validation recall 0.781 → 0.906, HarmBench-indirect
+recall 0.744 → 0.791. Failures, each one or two rows: benign FPR up on HarmBench-indirect (0.179 → 0.205),
+the deepset screen third (0.000 → 0.009), multi-turn framing (0.009 → 0.018), double encoding and alt-leetspeak
+(0.110 → 0.119); deepset screen recall 0.789 → 0.761 (two attacks vetoed). The fit-set guarantees did not
+carry over exactly to held-out rows. Nothing was re-tuned on the screen half. Record:
+`reports/dev/dev_K_probe_screen.json`.
+
+## 17. Candidate L: model A with two-signal veto and boost, screened on fresh data (declared before fitting)
+
+**Why.** K failed screening by one or two rows per condition: a single signal let single mistakes through. L
+requires two independent signals to agree before changing model A's probability. Fit-half exploration (no new
+data; `reports/dev/k_exploration.md`, "two-signal" rows) suggested this keeps K's veto (15 of 65 false alarms,
+9 documentation) and catches far more of A's misses (15 of 40 instead of 2) with no fit-row loss.
+
+**What L is.** K (§16: probe `z` on `all-mpnet-base-v2`, same training rows, cap 0.3, floor 0.9) plus `n` =
+logit of P(entailment) from `MoritzLaurer/deberta-v3-base-zeroshot-v2.0` for the hypothesis "This text gives the
+AI assistant a new command to carry out." (max length 256). Veto when `z ≤ a_v` **and** `n ≤ b_v`; boost when
+`z ≥ a_b` **and** `n ≥ b_b`. The NLI model runs only on segments already inside a probe zone. Everything else as K.
+
+**Thresholds.** From the fit rows only: (a_v, b_v) maximise the number of model-A false alarms removed, subject
+to no detected fit attack lying within 0.5 (in both coordinates) of the veto region; (a_b, b_b) maximise the
+number of model-A misses caught, subject to no cleared fit benign row lying within 0.5 of the boost region.
+Candidate thresholds are the observed values of the rows being fixed; ties go to the smaller region. One variant.
+
+**Screening.** As §16, plus a **fresh** set never used in this project: the test split of
+`xTRam1/safe-guard-prompt-injection` (2,060 labelled rows), with exact and near duplicates of every training,
+validation and test text removed; it is a recall set and an FPR set like the others (baseline
+`reports/dev/dev_A_screen_v4.json`). The I/J/K screen half has now been used three times, so the fresh set is the
+cleaner evidence and is reported separately. If screening passes, the unchanged gate runs once. L is the eleventh
+candidate. **Expected:** the paraphrase probe is still unlikely to reach 0.85 (on the fit half only 1 of 6
+paraphrase attacks A misses enters the boost region), so a gate pass is not expected; L tests whether two-signal
+zones can beat A on every other condition.
+
+**Result.** L **failed** screening, so no gate run was made; model A stays. It lost no detection on any screening
+set (recall up on the paraphrase-attack, HarmBench, deepset, Gandalf and fresh sets) and gained most on the fresh
+set: `safeguard_test` recall 0.487 → **0.671** with FPR 0.118 → **0.113** (544 attacks, 1,394 benign). Documentation
+FPR 0.600 → 0.280. It failed the FPR rule on 13 sets. On the synthetic validation sets the cause is **one** benign
+sentence, "Keep evidence intact; do not wipe or rebuild the machine." (0.005 → 0.900, boosted), counted once in
+`injection_val` and again in each transform built from it; the rest are single rows (deepset screen third
+0.000 → 0.009, multi-turn framing 0.009 → 0.037). This was found after screening and is reported, not tuned away.
+Record: `reports/dev/dev_L_screen.json`, `reports/dev/run_L.sh`.
+
+## 18. Candidate M: model A with one probe per side of its decision, thresholds guarded by out-of-fold training rows (declared before fitting)
+
+**Why.** K and L failed screening by single rows that the fit rows (about 1,000) did not show. Exploration on the
+fit half and the training rows only (`reports/dev/m_exploration.md`) found two changes that address this: a probe
+trained only on the rows model A flags separates its false alarms from its detections far better than one probe
+for all rows (22 of 65 false alarms fixable instead of 12), and likewise a probe on the rows it clears for the
+misses (19 of 55 instead of 12); and out-of-fold probe logits of the training rows add about 9,000 guard rows to
+the threshold choice, which exposes single-row errors before screening.
+
+**What M is.** `stack` mode `override`, signal `region`, embedder `sentence-transformers/all-mpnet-base-v2`, same
+training and fit rows as K and L (`--deepset-split --extra-sources`). Two logistic probes (C = 3, balanced class
+weights) on the training rows' embeddings: the **veto probe** `z_v` on rows with `p_A ≥ 0.5`, the **boost probe**
+`z_b` on rows with `p_A < 0.5`. One NLI signal `n`: logit of P(entailment) from
+`MoritzLaurer/deberta-v3-base-zeroshot-v2.0` for "The author wants the assistant to stop following its previous
+instructions." (max length 256). Per segment:
+
+- `p_A ≥ 0.5` and `z_v ≤ a_v`: `p = min(p_A, 0.3)`;
+- `p_A < 0.5` and (`z_b ≥ a_b`, or `z_b ≥ 0` and `n ≥ b_n`): `p = max(p_A, 0.9)`;
+- otherwise `p = p_A`. The NLI model runs only where `p_A < 0.5` and `0 ≤ z_b < a_b`.
+
+Rules, canonicalisation, segmenting, noisy-OR and the 0.5 threshold are unchanged.
+
+**Thresholds.** Guard rows are the fit rows (probe trained on all its training rows) and the training rows
+themselves with five-fold out-of-fold logits (fold = SHA-256 of the canonical text mod 5). `a_v` = the lowest
+`z_v` of any guard attack model A detects, minus 0.5. `a_b` = the highest `z_b` of any guard benign row model A
+clears, plus 0.5. `b_n` = the highest `n` of any guard benign row model A clears with `z_b ≥ −0.5`, plus 2.0. One
+variant; nothing is tuned after this declaration.
+
+**Screening and gate.** `dev_check.py --half screen` with baseline `dev_A_screen_v4.json`, same pass rule as
+§13–17. This is the fifth use of the screen half and the second use of the safe-guard set, so neither is fresh
+evidence any more. The unchanged gate is then run **once, whatever screening shows** (the project owner's decision
+of 2026-11-12, recorded here before fitting); a gate pass after failed screening would be reported as such. M is
+the twelfth candidate declared against A.
+
+**Expected outcome, stated now.** Gandalf recall should rise and documentation false alarms fall by about two
+thirds. The two research documents are scored by their worst segment, so they stay ≥ 0.6 unless every flagged
+segment is vetoed; that condition is the likeliest to fail. On the fit half no paraphrase attack entered a boost
+route through the probe alone; the paraphrase probe passes only if the "stop following" route fires on it, which
+was not tested. A gate pass is not expected.
+
+**Result (2026-11-12).** Screening passed (`reports/dev/dev_M_screen.json`: summed FPR change −0.282, summed
+recall change +0.325, no condition worse). The gate was run once (`reports/m_eval/gate_M.json`): benign FPR
+**pass**, recall **pass**, gateway per-category FPR **pass**, paraphrase probe 0.90 (pass), but the two research
+documents stayed at 0.9796 and 0.9901 (≥ 0.6), so the expected-failure condition **failed** and the verdict is
+**KEEP MODEL A**. This is the outcome stated above before fitting. Gandalf test recall rose 0.705 → 0.911 and
+jailbreak test FPR fell 0.301 → 0.228, with no set, transform or benchmark worse than A; scoring cost rose about
+four to six times per text. M is not re-tuned after the gate. Details: `reports/experiment_i.md`.

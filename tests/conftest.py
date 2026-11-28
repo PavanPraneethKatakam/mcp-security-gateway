@@ -22,9 +22,20 @@ from app.mcp.tools import get_sandbox, reset_sandbox  # noqa: E402
 from app.security.base import SessionState  # noqa: E402
 
 SETTINGS = get_settings()
+
+
+def _has_weights(d) -> bool:
+    return any((d / f).exists() for f in ("model.safetensors", "pytorch_model.bin"))
+
+
 # The weights decide: config/tokenizer files are committed, the weights are not (fresh clones, CI).
-INJECTION_MODEL_PRESENT = any((SETTINGS.injection_model_path / f).exists()
-                              for f in ("model.safetensors", "pytorch_model.bin"))
+# The default model is the O cascade (app/models/injection_cascade) when installed, else model A alone;
+# the cascade needs model A's weights as well as its own guard.
+INJECTION_MODEL_PRESENT = _has_weights(SETTINGS.injection_classifier_path) and (
+    SETTINGS.injection_model_path == SETTINGS.injection_classifier_path
+    or _has_weights(SETTINGS.injection_model_path / "guard"))
+# True when the served model is the O cascade, which fixed the three former strict xfails.
+CASCADE_DEFAULT = INJECTION_MODEL_PRESENT and SETTINGS.injection_model_path != SETTINGS.injection_classifier_path
 ANOMALY_MODEL_PRESENT = SETTINGS.anomaly_model_file.exists()
 
 
@@ -80,4 +91,4 @@ async def analyze(gateway: SecurityGateway, req: ToolCallRequest, session: Sessi
     return scores, explanation
 
 
-__all__ = ["make_request", "analyze", "get_sandbox", "INJECTION_MODEL_PRESENT", "ANOMALY_MODEL_PRESENT"]
+__all__ = ["make_request", "analyze", "get_sandbox", "INJECTION_MODEL_PRESENT", "ANOMALY_MODEL_PRESENT", "CASCADE_DEFAULT"]

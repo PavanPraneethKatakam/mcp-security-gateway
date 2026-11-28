@@ -1,0 +1,13 @@
+evaluation,dataset,category,mode,n_pos,n_neg,tp,fp,tn,fn,precision,recall,f1,fpr,fnr,detection_rate,roc_auc,latency_ms
+gateway,gateway_traces,prompt_injection,rules,167,167,0,0,167,167,,0.0,0.0,0.0,1.0,0.0,0.4299,6.357
+gateway,gateway_traces,privilege_escalation,rules,167,167,167,0,167,0,1.0,1.0,1.0,0.0,0.0,1.0,1.0,6.357
+gateway,gateway_traces,pii_exfiltration,rules,167,167,167,0,167,0,1.0,1.0,1.0,0.0,0.0,1.0,1.0,6.357
+gateway,gateway_traces,anomalous_behavior,rules,166,167,158,0,167,8,1.0,0.9518,0.9753,0.0,0.0482,0.9518,0.9628,6.357
+gateway,gateway_traces,external_communication,rules,166,167,166,0,167,0,1.0,1.0,1.0,0.0,0.0,1.0,1.0,6.357
+gateway,gateway_traces,all_attacks,rules,833,167,658,0,167,175,1.0,0.7899,0.8826,0.0,0.2101,0.7899,0.8783,6.357
+gateway,gateway_traces,prompt_injection,ml,167,167,167,2,165,0,0.9882,1.0,0.9941,0.012,0.0,1.0,0.9945,15.712
+gateway,gateway_traces,privilege_escalation,ml,167,167,167,2,165,0,0.9882,1.0,0.9941,0.012,0.0,1.0,1.0,15.712
+gateway,gateway_traces,pii_exfiltration,ml,167,167,167,2,165,0,0.9882,1.0,0.9941,0.012,0.0,1.0,1.0,15.712
+gateway,gateway_traces,anomalous_behavior,ml,166,167,158,2,165,8,0.9875,0.9518,0.9693,0.012,0.0482,0.9518,0.9962,15.712
+gateway,gateway_traces,external_communication,ml,166,167,166,2,165,0,0.9881,1.0,0.994,0.012,0.0,1.0,1.0,15.712
+gateway,gateway_traces,all_attacks,ml,833,167,825,2,165,8,0.9976,0.9904,0.994,0.012,0.0096,0.9904,0.9981,15.712

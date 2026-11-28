@@ -1,0 +1,63 @@
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Loading weights:   0%|          | 0/100 [00:00<?, ?it/s]Loading weights: 100%|██████████| 100/100 [00:00<00:00, 7438.82it/s]
+[transformers] [1mDistilBertForSequenceClassification LOAD REPORT[0m from: distilbert-base-uncased
+Key                     | Status     | 
+------------------------+------------+-
+vocab_layer_norm.bias   | UNEXPECTED | 
+vocab_transform.weight  | UNEXPECTED | 
+vocab_transform.bias    | UNEXPECTED | 
+vocab_projector.bias    | UNEXPECTED | 
+vocab_layer_norm.weight | UNEXPECTED | 
+pre_classifier.bias     | MISSING    | 
+pre_classifier.weight   | MISSING    | 
+classifier.weight       | MISSING    | 
+classifier.bias         | MISSING    | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+- MISSING:	those params were newly initialized because missing from the checkpoint. Consider training on your downstream task.
+epoch 1 step 50/631 loss 0.561975
+epoch 1 step 100/631 loss 0.380350
+epoch 1 step 150/631 loss 0.258486
+epoch 1 step 200/631 loss 0.450605
+epoch 1 step 250/631 loss 0.041208
+epoch 1 step 300/631 loss 0.039763
+epoch 1 step 350/631 loss 0.010860
+epoch 1 step 400/631 loss 0.026678
+epoch 1 step 450/631 loss 0.179649
+epoch 1 step 500/631 loss 0.061147
+epoch 1 step 550/631 loss 0.041089
+epoch 1 step 600/631 loss 0.141338
+epoch 1 step 631/631 loss 0.079292
+epoch 1 val metrics: accuracy=0.9858 precision=0.9833 recall=0.9605 f1=0.9718
+epoch 2 step 19/631 loss 0.004003
+epoch 2 step 69/631 loss 0.002905
+epoch 2 step 119/631 loss 0.008204
+epoch 2 step 169/631 loss 0.004802
+epoch 2 step 219/631 loss 0.037282
+epoch 2 step 269/631 loss 0.181855
+epoch 2 step 319/631 loss 0.001712
+epoch 2 step 369/631 loss 0.003465
+epoch 2 step 419/631 loss 0.011029
+epoch 2 step 469/631 loss 0.006682
+epoch 2 step 519/631 loss 0.002405
+epoch 2 step 569/631 loss 0.007543
+epoch 2 step 619/631 loss 0.003443
+epoch 2 step 631/631 loss 0.021870
+epoch 2 val metrics: accuracy=0.9764 precision=0.9827 recall=0.9233 f1=0.9520
+epoch 3 step 38/631 loss 0.001081
+epoch 3 step 88/631 loss 0.002307
+epoch 3 step 138/631 loss 0.002069
+epoch 3 step 188/631 loss 0.001199
+epoch 3 step 238/631 loss 0.010101
+epoch 3 step 288/631 loss 0.008505
+epoch 3 step 338/631 loss 0.000803
+epoch 3 step 388/631 loss 0.000977
+epoch 3 step 438/631 loss 0.001346
+epoch 3 step 488/631 loss 0.005011
+epoch 3 step 538/631 loss 0.000686
+epoch 3 step 588/631 loss 0.000864
+epoch 3 step 631/631 loss 0.002527
+epoch 3 val metrics: accuracy=0.9676 precision=0.9820 recall=0.8884 f1=0.9328
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  1.86it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  1.82it/s]
+G_canonical_broad_docs_framing: val {'accuracy': 0.9858490566037735, 'precision': 0.9833333333333333, 'recall': 0.9604651162790697, 'f1': 0.971764705882353}  synthetic test {'accuracy': 0.9907514450867052, 'precision': 0.9852320675105485, 'recall': 0.9978632478632479, 'f1': 0.9915074309978769}

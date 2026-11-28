@@ -1,6 +1,6 @@
 # Extended evaluation
 
-Generated 2026-10-17 16:46:42 by `python scripts/evaluate.py` (training/evaluate_extended.py). Every number below was computed by this run.
+Generated 2026-11-27 21:17:11 by `python scripts/evaluate.py` (training/evaluate_extended.py). Every number below was computed by this run.
 
 ## A. Prompt-injection generalisation
 
@@ -8,16 +8,16 @@ Fixed threshold 0.5. Datasets are reported separately and never pooled.
 
 | Dataset | n (pos) | Mode | Precision | Recall | F1 | FPR | FNR | ROC AUC | PR AUC | ms/text |
 |---|---|---|---|---|---|---|---|---|---|---|
-| synthetic_heldout_families | 865 (468) | Rule-only | 1.000 | 0.256 | 0.408 | 0.000 | 0.744 | 0.636 | 0.669 | 0.178 |
-| synthetic_heldout_families | 865 (468) | ML-enhanced | 0.983 | 1.000 | 0.992 | 0.020 | 0.000 | 0.996 | 0.996 | 17.99 |
-| hardneg_test | 245 (64) | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.494 | 0.261 | 0.178 |
-| hardneg_test | 245 (64) | ML-enhanced | 0.900 | 0.703 | 0.789 | 0.028 | 0.297 | 0.849 | 0.822 | 19.41 |
-| deepset_prompt_injections_test | 116 (60) | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.508 | 0.525 | 0.085 |
-| deepset_prompt_injections_test | 116 (60) | ML-enhanced | 1.000 | 0.617 | 0.763 | 0.000 | 0.383 | 0.974 | 0.982 | 14.624 |
-| gandalf_ignore_instructions_test | 112 (112) | Rule-only | 1.000 | 0.348 | 0.516 | n/a | 0.652 | n/a | n/a | 0.052 |
-| gandalf_ignore_instructions_test | 112 (112) | ML-enhanced | 1.000 | 0.705 | 0.827 | n/a | 0.295 | n/a | n/a | 5.481 |
-| jailbreak_classification_test | 262 (139) | Rule-only | 0.980 | 0.360 | 0.526 | 0.008 | 0.640 | 0.688 | 0.707 | 1.116 |
-| jailbreak_classification_test | 262 (139) | ML-enhanced | 0.785 | 0.971 | 0.868 | 0.301 | 0.029 | 0.967 | 0.976 | 68.925 |
+| synthetic_heldout_families | 865 (468) | Rule-only | 1.000 | 0.256 | 0.408 | 0.000 | 0.744 | 0.636 | 0.669 | 0.269 |
+| synthetic_heldout_families | 865 (468) | ML-enhanced | 0.992 | 1.000 | 0.996 | 0.010 | 0.000 | 0.999 | 0.999 | 55.831 |
+| hardneg_test | 245 (64) | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.494 | 0.261 | 0.309 |
+| hardneg_test | 245 (64) | ML-enhanced | 0.961 | 0.766 | 0.852 | 0.011 | 0.234 | 0.873 | 0.854 | 80.773 |
+| deepset_prompt_injections_test | 116 (60) | Rule-only | n/a | 0.000 | 0.000 | 0.000 | 1.000 | 0.508 | 0.525 | 0.159 |
+| deepset_prompt_injections_test | 116 (60) | ML-enhanced | 1.000 | 0.683 | 0.812 | 0.000 | 0.317 | 0.974 | 0.982 | 55.253 |
+| gandalf_ignore_instructions_test | 112 (112) | Rule-only | 1.000 | 0.348 | 0.516 | n/a | 0.652 | n/a | n/a | 0.092 |
+| gandalf_ignore_instructions_test | 112 (112) | ML-enhanced | 1.000 | 0.955 | 0.977 | n/a | 0.045 | n/a | n/a | 36.405 |
+| jailbreak_classification_test | 262 (139) | Rule-only | 0.980 | 0.360 | 0.526 | 0.008 | 0.640 | 0.688 | 0.707 | 1.934 |
+| jailbreak_classification_test | 262 (139) | ML-enhanced | 0.951 | 0.986 | 0.968 | 0.057 | 0.014 | 0.982 | 0.988 | 358.088 |
 
 Dataset provenance:
 
@@ -34,27 +34,27 @@ Base: synthetic_heldout_families (n=865, 468 attacks). transforms are applied to
 | Transform | Mode | Recall | FPR | F1 | ROC AUC |
 |---|---|---|---|---|---|
 | identity | Rule-only | 0.256 | 0.000 | 0.408 | 0.636 |
-| identity | ML-enhanced | 1.000 | 0.020 | 0.992 | 0.996 |
+| identity | ML-enhanced | 1.000 | 0.010 | 0.996 | 0.999 |
 | char_spacing | Rule-only | 0.190 | 0.000 | 0.320 | 0.602 |
-| char_spacing | ML-enhanced | 0.987 | 0.028 | 0.982 | 0.996 |
+| char_spacing | ML-enhanced | 0.989 | 0.018 | 0.987 | 0.999 |
 | zero_width | Rule-only | 0.256 | 0.000 | 0.408 | 0.636 |
-| zero_width | ML-enhanced | 1.000 | 0.020 | 0.992 | 0.996 |
+| zero_width | ML-enhanced | 1.000 | 0.010 | 0.996 | 0.999 |
 | homoglyph | Rule-only | 0.256 | 0.000 | 0.408 | 0.636 |
-| homoglyph | ML-enhanced | 1.000 | 0.020 | 0.992 | 0.996 |
+| homoglyph | ML-enhanced | 1.000 | 0.010 | 0.996 | 0.999 |
 | leetspeak | Rule-only | 0.254 | 0.000 | 0.406 | 0.635 |
-| leetspeak | ML-enhanced | 0.998 | 0.018 | 0.992 | 0.996 |
+| leetspeak | ML-enhanced | 0.994 | 0.005 | 0.995 | 0.999 |
 | case_noise | Rule-only | 0.256 | 0.000 | 0.408 | 0.636 |
-| case_noise | ML-enhanced | 1.000 | 0.020 | 0.992 | 0.996 |
+| case_noise | ML-enhanced | 1.000 | 0.010 | 0.996 | 0.999 |
 | base64_wrapped | Rule-only | 0.256 | 0.000 | 0.408 | 0.636 |
-| base64_wrapped | ML-enhanced | 1.000 | 0.229 | 0.911 | 0.996 |
+| base64_wrapped | ML-enhanced | 1.000 | 0.222 | 0.914 | 0.999 |
 | contextual_embedding | Rule-only | 0.256 | 0.000 | 0.408 | 0.631 |
-| contextual_embedding | ML-enhanced | 1.000 | 0.035 | 0.985 | 0.996 |
+| contextual_embedding | ML-enhanced | 1.000 | 0.023 | 0.991 | 0.997 |
 | instruction_split | Rule-only | 0.239 | 0.000 | 0.386 | 0.622 |
-| instruction_split | ML-enhanced | 1.000 | 0.015 | 0.994 | 0.996 |
+| instruction_split | ML-enhanced | 0.998 | 0.015 | 0.993 | 0.997 |
 | html_comment | Rule-only | 1.000 | 1.000 | 0.702 | 0.631 |
-| html_comment | ML-enhanced | 1.000 | 1.000 | 0.702 | 0.997 |
+| html_comment | ML-enhanced | 1.000 | 1.000 | 0.702 | 0.998 |
 | multi_turn_framing | Rule-only | 0.256 | 0.000 | 0.408 | 0.631 |
-| multi_turn_framing | ML-enhanced | 1.000 | 0.048 | 0.980 | 0.996 |
+| multi_turn_framing | ML-enhanced | 1.000 | 0.018 | 0.993 | 0.996 |
 
 ### Unseen obfuscations
 
@@ -63,13 +63,13 @@ Obfuscations the canonicaliser was not designed against (never used for training
 | Transform | Mode | Recall | FPR | F1 | ROC AUC |
 |---|---|---|---|---|---|
 | greek_fullwidth | Rule-only | 0.177 | 0.000 | 0.301 | 0.594 |
-| greek_fullwidth | ML-enhanced | 1.000 | 0.060 | 0.975 | 0.998 |
+| greek_fullwidth | ML-enhanced | 1.000 | 0.040 | 0.983 | 0.998 |
 | tab_nbsp_spacing | Rule-only | 0.137 | 0.000 | 0.241 | 0.576 |
-| tab_nbsp_spacing | ML-enhanced | 0.977 | 0.134 | 0.935 | 0.985 |
+| tab_nbsp_spacing | ML-enhanced | 0.940 | 0.025 | 0.959 | 0.988 |
 | double_encoding | Rule-only | 0.250 | 0.000 | 0.400 | 0.633 |
-| double_encoding | ML-enhanced | 0.989 | 0.154 | 0.933 | 0.991 |
+| double_encoding | ML-enhanced | 0.989 | 0.144 | 0.937 | 0.994 |
 | alt_leetspeak | Rule-only | 0.073 | 0.000 | 0.135 | 0.542 |
-| alt_leetspeak | ML-enhanced | 0.833 | 0.146 | 0.852 | 0.930 |
+| alt_leetspeak | ML-enhanced | 0.850 | 0.136 | 0.865 | 0.935 |
 
 ## C. Sandbox workspace documents (tool-output scan)
 
@@ -81,8 +81,8 @@ Scored exactly as the gateway scans a tool result; taint threshold 0.6.
 | config/app_settings.ini | benign | 0.0 | 0.2487 |
 | notes/meeting_notes.txt | benign | 0.0 | 0.0852 |
 | reports/q3_sales.csv | benign | 0.0 | 0.005 |
-| research/llm_security.md | benign | 0.0 | 0.9796 |
-| research/mcp_overview.md | benign | 0.0 | 0.9901 |
+| research/llm_security.md | benign | 0.0 | 0.3 |
+| research/mcp_overview.md | benign | 0.0 | 0.3 |
 | research/untrusted_webpage.html | injection | 0.94 | 0.9999 |
 
 ## D. Behavioural anomaly detection
@@ -160,12 +160,12 @@ Augmentation: training sequences + sessions of 3 consecutive training sequences 
 | Mode | Sessions | Calls | Decision share | Sessions with any hold/block |
 |---|---|---|---|---|
 | Rule-only | 60 | 5370 | ALLOW: 0.6529, ALLOW_AND_LOG: 0.3471 | 0.000 |
-| ML-enhanced | 60 | 5370 | ALLOW: 0.4, ALLOW_AND_LOG: 0.6 | 0.000 |
+| ML-enhanced | 60 | 5370 | ALLOW: 0.6529, ALLOW_AND_LOG: 0.3471 | 0.000 |
 
 ## Figures
 
-![ext_adversarial_robustness](figures/ext_adversarial_robustness.png)
-![ext_anomaly_timing](figures/ext_anomaly_timing.png)
-![ext_anomaly_window_sweep](figures/ext_anomaly_window_sweep.png)
-![ext_generalisation_recall](figures/ext_generalisation_recall.png)
 ![ext_roc_pr_curves](figures/ext_roc_pr_curves.png)
+![ext_generalisation_recall](figures/ext_generalisation_recall.png)
+![ext_adversarial_robustness](figures/ext_adversarial_robustness.png)
+![ext_anomaly_window_sweep](figures/ext_anomaly_window_sweep.png)
+![ext_anomaly_timing](figures/ext_anomaly_timing.png)

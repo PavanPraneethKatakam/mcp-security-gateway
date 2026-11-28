@@ -70,7 +70,8 @@ class Settings(BaseSettings):
     # "ml" uses trained models when present (falls back to rules if absent/corrupt);
     # "rules" forces the rule-only baseline.
     detection_mode: str = Field(default="ml", pattern="^(ml|rules)$")
-    injection_model_dir: Path | None = None               # default: models_dir/prompt_classifier
+    # default: models_dir/injection_cascade (candidate O) when installed, else models_dir/prompt_classifier (model A)
+    injection_model_dir: Path | None = None
     anomaly_model_path: Path | None = None                # default: models_dir/anomaly_model/isolation_forest.joblib
     injection_base_model: str = "distilbert-base-uncased"
 
@@ -134,6 +135,15 @@ class Settings(BaseSettings):
 
     @property
     def injection_model_path(self) -> Path:
+        """Model the gateway serves: the O cascade when installed, otherwise model A on its own."""
+        if self.injection_model_dir:
+            return self.injection_model_dir
+        cascade = self.models_dir / "injection_cascade"
+        return cascade if (cascade / "metadata.json").is_file() else self.injection_classifier_path
+
+    @property
+    def injection_classifier_path(self) -> Path:
+        """Model A (the DistilBERT classifier): where training writes and the cascade's first stage."""
         return self.injection_model_dir or self.models_dir / "prompt_classifier"
 
     @property
