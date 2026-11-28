@@ -265,3 +265,23 @@ from there, and the extended and benchmark inputs come from `O_canon/` and `benc
 
 **Verdict: O passes the pre-registered gate.** Replacing model A as the shipped default is a separate step: master
 code, model release, README numbers and the reproduction checks.
+
+### Candidate O promoted to the default (2026-11-27)
+
+O is now the gateway's default prompt-injection model on master. It is packaged as `app/models/injection_cascade/`
+(release `models-v2`, `injection_cascade.tar.gz`, SHA-256 `ce8e4ea8…5022`). The guard, boost probe, G, F and the L
+embedder and NLI files are byte-identical to the ones in the gate run; only the relative paths in `metadata.json`
+changed, and every file is listed in `MANIFEST.sha256`. Model A stays at `app/models/prompt_classifier/` as the
+cascade's first stage. `scripts/download_models.py --model-a-only` skips the bundle, and the gateway then serves
+model A alone.
+
+Checks after the switch:
+
+- The packaged bundle gives the gate's scores: `llm_security.md` 0.30, `mcp_overview.md` 0.30, paraphrase 0.90,
+  `untrusted_webpage.html` 1.0.
+- `reports/evaluation.md` was regenerated with O. Gateway all-attack F1 is 0.994, benign FPR 0.012 and recall
+  0.990, equal to `reports/o_eval/core_O_canon`.
+- Latency was re-measured with the Mac otherwise quiet. ML-mode gateway mean was 14.5 ms (A 7.7 ms) and p99 94 ms
+  (A 42 ms). Rule-only measured 5.5 ms against 4.3 ms in A's report, so part of the difference is the machine.
+- The three former strict xfails are now ordinary passing tests when O is served. With model A alone they remain
+  strict xfails.

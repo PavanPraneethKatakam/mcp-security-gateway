@@ -183,8 +183,11 @@ def main() -> None:
         if not fetch_with_gh(dest, names):
             token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
             if not token:
+                why = ("`gh release download` failed (see its message above: not signed in, network, disk space?)"
+                       if shutil.which("gh") else "the GitHub CLI is not installed")
                 sys.exit(
-                    "Could not download: install the GitHub CLI and run `gh auth login`, or set GITHUB_TOKEN.\n"
+                    f"Could not download: {why}. Run `gh auth login`, or set GITHUB_TOKEN.\n"
+                    "The full download needs about 1.7 GB free in the temp folder plus 1.7 GB under app/models.\n"
                     f"Alternatively download {', '.join(names)} from\n"
                     f"  https://github.com/{REPO}/releases/tag/{TAG}\n"
                     "and run: python scripts/download_models.py --from <download folder>"
