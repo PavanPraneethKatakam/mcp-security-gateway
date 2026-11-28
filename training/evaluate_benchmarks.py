@@ -84,7 +84,7 @@ def restrict_experiments(names: list[str]) -> None:
 
 def model_dir(experiment: str) -> Path:
     s = get_settings()
-    return s.injection_model_path if experiment == "A_synthetic_baseline" else s.models_dir / "experiments" / experiment
+    return s.injection_classifier_path if experiment == "A_synthetic_baseline" else s.models_dir / "experiments" / experiment
 
 
 def _has_weights(d: Path) -> bool:

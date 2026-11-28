@@ -481,7 +481,7 @@ async def train_injection(request: Request, epochs: int = Query(2, ge=1, le=20),
     d = s.datasets_dir / "processed"
     return _start_job(request, "injection", lambda: train(
         d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
-        s.injection_model_path, base_model=s.injection_base_model, epochs=epochs, max_train=max_train),
+        s.injection_classifier_path, base_model=s.injection_base_model, epochs=epochs, max_train=max_train),
         principal)
 
 

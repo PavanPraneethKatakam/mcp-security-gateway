@@ -42,7 +42,7 @@ def train_injection(args: argparse.Namespace) -> dict:
         print(f"Downloaded public datasets: {download_public_datasets(RAW_DATA_DIR)}")
     d = s.datasets_dir / "processed"
     return train(d / "injection_train.jsonl", d / "injection_val.jsonl", d / "injection_test.jsonl",
-                 s.injection_model_path, base_model=s.injection_base_model, epochs=args.epochs,
+                 s.injection_classifier_path, base_model=s.injection_base_model, epochs=args.epochs,
                  max_length=args.max_length, seed=args.seed, max_train=args.max_train)
 
 
