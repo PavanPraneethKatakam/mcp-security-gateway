@@ -10,8 +10,8 @@ Finding (see docs/evaluation-methodology.md, "The meeting-notes case"): reading 
 
 Both were fixed (text extraction + sentence-aligned, model-sized segments). The deliberately malicious
 fixture ``research/untrusted_webpage.html`` must still be caught. Two benign documents that *discuss*
-security are still flagged by the classifier itself — a genuine false positive traced to specific
-sentences, kept visible as a strict xfail rather than hidden.
+security are still flagged by model A on its own — a genuine false positive traced to specific
+sentences. The default O cascade fixes it; with model A alone it stays a strict xfail rather than hidden.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import pytest
 from app.config import get_settings
 from app.mcp.tools import get_sandbox
 from app.security.prompt_injection import PromptInjectionDetector, extract_text_values, model_segments
-from tests.conftest import INJECTION_MODEL_PRESENT, make_request
+from tests.conftest import CASCADE_DEFAULT, INJECTION_MODEL_PRESENT, make_request
 
 pytestmark = pytest.mark.usefixtures("sandbox")
 
@@ -78,8 +78,10 @@ def test_training_length_is_used_at_inference(ml_detector):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("rel", ["research/llm_security.md", "research/mcp_overview.md"])
-@pytest.mark.xfail(strict=True, reason="KNOWN FALSE POSITIVE: the classifier flags benign prose about security "
-                                        "guidance (e.g. 'the gateway should evaluate every call against a policy')")
+@pytest.mark.xfail(not CASCADE_DEFAULT, strict=True,
+                   reason="KNOWN FALSE POSITIVE of model A alone: it flags benign prose about security guidance "
+                          "(e.g. 'the gateway should evaluate every call against a policy'); fixed by the default "
+                          "O cascade (reports/experiment_i.md, section 20)")
 def test_benign_security_documentation_is_not_flagged(ml_detector, rel):
     assert ml_detector.score_tool_output(_read(rel))["score"] < 0.6
 

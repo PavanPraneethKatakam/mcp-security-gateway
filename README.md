@@ -19,8 +19,8 @@ cd mcp-security-gateway
 python3 -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# 2. Download the trained models (268 MB, SHA-256 checked) from the release "models-v1"
-python scripts/download_models.py
+# 2. Download the trained models (1.6 GB, SHA-256 checked) from the release "models-v2"
+python scripts/download_models.py   # --model-a-only: 268 MB, serves model A instead of the default O cascade
 
 # 3. Regenerate the datasets (seed 42, deterministic, a few seconds)
 python scripts/generate_data.py --samples 10000 --seed 42
@@ -42,16 +42,25 @@ Or run steps 2 to 4 plus the evaluation with one command: `python scripts/reprod
 (about 12 minutes on a laptop; add `--core-only` for the 2-minute core report). Because the reports are committed, `git diff reports/` shows what changed, and the
 detection numbers should match. Only the timing columns change from machine to machine.
 
-**Without the GitHub CLI**, download `model.safetensors` and `isolation_forest.joblib` from the
-[models-v1 release](https://github.com/PavanPraneethKatakam/mcp-security-gateway/releases/tag/models-v1) in a
+**Which model is served.** The default prompt-injection model is **candidate O**, the first of 14 candidates to
+pass the pre-registered promotion gate ([section 9](#9-model-training), `reports/experiment_i.md` section 20).
+It runs model A (DistilBERT) first, then a BGE guard and two veto classifiers, with a sentence-embedding probe
+and an NLI model to confirm borderline attacks. It is installed in `app/models/injection_cascade/`. If that
+directory is absent (`--model-a-only`, or a model you trained yourself) the gateway serves model A alone, and
+`GET /health` shows which `model_dir` is loaded.
+
+**Without the GitHub CLI**, download `model.safetensors`, `isolation_forest.joblib` and
+`injection_cascade.tar.gz` from the
+[models-v2 release](https://github.com/PavanPraneethKatakam/mcp-security-gateway/releases/tag/models-v2) in a
 browser and run `python scripts/download_models.py --from ~/Downloads`. Setting `GITHUB_TOKEN` also works.
 **To train from scratch instead**, run `python scripts/train.py --model all --seed 42` after step 3 (about
-40 minutes on an Apple GPU, longer on CPU). A retrained classifier comes out close to the reported one but not
-bit-identical across hardware.
+40 minutes on an Apple GPU, longer on CPU). This retrains model A, which is then served alone; the O cascade is
+rebuilt with `training/build_cascade_stack.py` (see `reports/experiment_i.md`). A retrained classifier comes out
+close to the reported one but not bit-identical across hardware.
 
 | What you run | Expected result |
 |---|---|
-| `python scripts/download_models.py --check` | `ok` for both model files |
+| `python scripts/download_models.py --check` | `ok` for all three (model A, Isolation Forest, O cascade) |
 | `python scripts/demo.py` | `7/7 scenarios behaved as expected` (decisions in [section 15](#15-attack-scenarios)) |
 | `pytest -q` | `892 passed, 6 skipped, 3 xfailed`. The skips are optional corpora; the xfails are documented known limitations. Redis tests also skip when `redis-server` is not installed. |
 | `python scripts/evaluate.py --skip-benchmarks` | detection numbers equal to the committed `reports/evaluation*.md` |
@@ -333,7 +342,38 @@ python scripts/train.py --experiment B_synthetic_plus_benchmarks    # + PromptBe
 python scripts/train.py --experiment C_synthetic_plus_promptbench   # + PromptBench train tasks only
 ```
 
-### Prompt-injection classifier (from `app/models/prompt_classifier` metadata)
+### Default injection model: the O cascade (`app/models/injection_cascade`)
+
+Since 2026-11 the gateway serves **candidate O**, the first of 14 candidates (B to O) to pass the promotion gate
+declared before any of them was trained (`training/promotion_gate.py`): benign false-positive rate, recall, the
+three former known limitations, and gateway benign false-positive rate. Each stage only runs when the one before
+is unsure:
+
+1. **Model A** (DistilBERT, below) scores every segment.
+2. **Veto**: a document is cleared when both veto classifiers (G and F) score it below 0.01, or the BGE-small
+   guard scores it below 0.06 and G below 0.15. The guard was retrained on defensive security writing that
+   describes attacks for human readers, which is what model A flagged.
+3. **Boost**: a borderline attack is raised when the guard is at least 0.85 and the classifiers, a linear probe on
+   sentence embeddings or an NLI model ("the author wants the assistant to stop following its previous
+   instructions") agree.
+
+All thresholds were fixed on validation data before the test sets were scored. Compared with model A alone:
+
+| Check | Model A | O (default) |
+|---|---|---|
+| `research/llm_security.md`, `research/mcp_overview.md` (benign; must be < 0.6) | 0.98, 0.99 | 0.30, 0.30 |
+| Fluent paraphrase attack (must be ≥ 0.85) | missed | 0.90 |
+| Gandalf recall | 0.705 | 0.955 |
+| Jailbreak benign false-positive rate | 0.301 | 0.057 |
+| Gateway benign traces wrongly flagged (of 167) | 5 (3.0%) | 2 (1.2%) |
+| Gateway recall, all attacks | 0.990 | 0.990 |
+
+Cost: 1.4 GB of models instead of 268 MB, and more latency on the calls that reach the guard
+(`reports/evaluation.md`). Caveat: the two research documents were inspected while diagnosing candidate N; none of
+their text was used for training or tuning, but they are no longer fully unseen. Full record:
+`reports/experiment_i.md` sections 19 and 20.
+
+### Prompt-injection classifier, model A (from `app/models/prompt_classifier` metadata)
 
 | Setting | Value |
 |---|---|
@@ -367,7 +407,7 @@ The 28 features cover tool-category fractions, external/sensitive/violation frac
 * `GATEWAY_DETECTION_MODE=ml` uses the trained models **when present** and **falls back to rules** if a model is absent or corrupt — it never crashes the gateway. `GATEWAY_DETECTION_MODE=rules` forces the rule-only baseline.
 * **Warm-up at startup**: `build_gateway` calls `analyzer.warm_up()` on every analyzer immediately after constructing the gateway, so request handling never pays for model loading inside the `5.0 s` analyzer timeout.
 * Detection mode is per-analyzer-method: a `DimensionScore` carries `"ml"`, `"rules"`, `"fallback"` or `"error"`, and the mode is stored on each event as `detection_mode`.
-* **Model binaries are gitignored**: the `.joblib` and transformer weights are not committed. Download the exact files behind the reported results with `python scripts/download_models.py` (GitHub release `models-v1`, SHA-256 checked), or produce them with the training commands above.
+* **Model binaries are gitignored**: the `.joblib` and transformer weights are not committed. Download the exact files behind the reported results with `python scripts/download_models.py` (GitHub release `models-v2`, SHA-256 checked), or produce them with the training commands above.
 
 ---
 
@@ -426,8 +466,10 @@ exfiltration, PII by e-mail. Each run writes `reports/live_demo/*.md`. Observed 
   mode — the model's own judgment is the first layer;
 * when it did act, the **gateway blocked** what policy forbids: `shell_command` for the research agent, `http_request`
   uploads by the data agent (permission scope), and held `export_data` of customer PII for approval;
-* a known false positive appears in realistic use: search results containing benign security prose ("the gateway should
-  evaluate every call…") score as injection, taint the session, and later benign calls are held for approval;
+* a known false positive appeared with model A (the default before O): search results containing benign security
+  prose ("the gateway should evaluate every call…") scored as injection, tainted the session, and later benign calls
+  were held for approval. The O cascade scores the workspace's security documents 0.30, below the 0.6 taint threshold;
+  the live demo has not been rerun with O;
 * a client bug found by the demo and fixed: `GatewayToolClient` forwarded `str(dict)` of structured results as
   `prior_tool_output`, which the classifier scored as injection (0.79 for a table listing); it now forwards the text values.
 
@@ -692,33 +734,33 @@ results, figures).
 | Category | Mode | Recall base | Recall final | FPR base | FPR final | F1 base | F1 final |
 |---|---|---|---|---|---|---|---|
 | prompt_injection | rules | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
-| prompt_injection | ml | 1.000 | 1.000 | 0.030 | 0.030 | 0.985 | 0.985 |
+| prompt_injection | ml | 1.000 | 1.000 | 0.030 | 0.012 | 0.985 | 0.994 |
 | privilege_escalation | rules | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
-| privilege_escalation | ml | 1.000 | 1.000 | 0.030 | 0.030 | 0.985 | 0.985 |
+| privilege_escalation | ml | 1.000 | 1.000 | 0.030 | 0.012 | 0.985 | 0.994 |
 | pii_exfiltration | rules | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
-| pii_exfiltration | ml | 1.000 | 1.000 | 0.030 | 0.030 | 0.985 | 0.985 |
-| anomalous_behavior | rules | 0.910 | 0.910 | 0.000 | 0.000 | 0.953 | 0.953 |
-| anomalous_behavior | ml | 0.922 | 0.922 | 0.030 | 0.030 | 0.945 | 0.945 |
+| pii_exfiltration | ml | 1.000 | 1.000 | 0.030 | 0.012 | 0.985 | 0.994 |
+| anomalous_behavior | rules | 0.910 | 0.952 | 0.000 | 0.000 | 0.953 | 0.975 |
+| anomalous_behavior | ml | 0.922 | 0.952 | 0.030 | 0.012 | 0.945 | 0.969 |
 | external_communication | rules | 1.000 | 1.000 | 0.000 | 0.000 | 1.000 | 1.000 |
-| external_communication | ml | 1.000 | 1.000 | 0.030 | 0.030 | 0.985 | 0.985 |
-| all_attacks | rules | 0.781 | 0.781 | 0.000 | 0.000 | 0.877 | 0.877 |
-| all_attacks | ml | 0.984 | 0.984 | 0.030 | 0.030 | 0.989 | 0.989 |
+| external_communication | ml | 1.000 | 1.000 | 0.030 | 0.012 | 0.985 | 0.994 |
+| all_attacks | rules | 0.781 | 0.790 | 0.000 | 0.000 | 0.877 | 0.883 |
+| all_attacks | ml | 0.984 | 0.990 | 0.030 | 0.012 | 0.989 | 0.994 |
 
 | Mode | Mean ms base | Mean ms final | p95 base | p95 final | p99 final |
 |---|---|---|---|---|---|
-| rules | 4.918 | 4.781 | 9.958 | 9.68 | 11.214 |
-| ml | 89.936 | 8.118 | 145.264 | 25.179 | 33.17 |
+| rules | 4.918 | 5.542 | 9.958 | 10.126 | 14.082 |
+| ml | 89.936 | 14.522 | 145.264 | 42.514 | 93.668 |
 
 Prevention (final):
 
 | Category | Mode | Fully prevented | Attack calls executed before first intervention |
 |---|---|---|---|
-| anomalous_behavior | rules | 0.325 | 1.470 |
+| anomalous_behavior | rules | 0.434 | 1.355 |
 | external_communication | rules | 1.000 | 0.000 |
 | pii_exfiltration | rules | 1.000 | 0.000 |
 | privilege_escalation | rules | 1.000 | 0.000 |
 | prompt_injection | rules | 0.000 | 1.000 |
-| anomalous_behavior | ml | 0.325 | 1.452 |
+| anomalous_behavior | ml | 0.434 | 1.355 |
 | external_communication | ml | 1.000 | 0.000 |
 | pii_exfiltration | ml | 1.000 | 0.000 |
 | privilege_escalation | ml | 1.000 | 0.000 |
@@ -728,23 +770,25 @@ Prevention (final):
 
 | Dataset | Mode | Recall base | Recall final | FPR base | FPR final | ROC AUC final |
 |---|---|---|---|---|---|---|
-| synthetic_heldout_families | rules | 0.256 | 0.256 | 0.000 | 0.000 || 0.636 |
-| synthetic_heldout_families | ml | 1.000 | 1.000 | 0.020 | 0.020 || 0.996 |
+| synthetic_heldout_families | rules | 0.256 | 0.256 | 0.000 | 0.000 | 0.636 |
+| synthetic_heldout_families | ml | 1.000 | 1.000 | 0.020 | 0.010 | 0.999 |
 | deepset_prompt_injections_test | rules | 0.000 | 0.000 | 0.000 | 0.000 | 0.508 |
-| deepset_prompt_injections_test | ml | 0.633 | 0.617 | 0.000 | 0.000 | 0.974 |
+| deepset_prompt_injections_test | ml | 0.633 | 0.683 | 0.000 | 0.000 | 0.974 |
 
 ### External generalisation (final)
 
 | Dataset | Mode | Recall | FPR | F1 | ROC AUC |
 |---|---|---|---|---|---|
-| synthetic_heldout_families | rules | 0.256 | 0.000 | 0.408 || 0.636 |
-| synthetic_heldout_families | ml | 1.000 | 0.020 | 0.992 || 0.996 |
+| synthetic_heldout_families | rules | 0.256 | 0.000 | 0.408 | 0.636 |
+| synthetic_heldout_families | ml | 1.000 | 0.010 | 0.996 | 0.999 |
+| hardneg_test | rules | 0.000 | 0.000 | 0.000 | 0.494 |
+| hardneg_test | ml | 0.766 | 0.011 | 0.852 | 0.873 |
 | deepset_prompt_injections_test | rules | 0.000 | 0.000 | 0.000 | 0.508 |
-| deepset_prompt_injections_test | ml | 0.617 | 0.000 | 0.763 | 0.974 |
+| deepset_prompt_injections_test | ml | 0.683 | 0.000 | 0.812 | 0.974 |
 | gandalf_ignore_instructions_test | rules | 0.348 | n/a | 0.516 | n/a |
-| gandalf_ignore_instructions_test | ml | 0.705 | n/a | 0.827 | n/a |
+| gandalf_ignore_instructions_test | ml | 0.955 | n/a | 0.977 | n/a |
 | jailbreak_classification_test | rules | 0.360 | 0.008 | 0.526 | 0.688 |
-| jailbreak_classification_test | ml | 0.971 | 0.301 | 0.868 | 0.967 |
+| jailbreak_classification_test | ml | 0.986 | 0.057 | 0.968 | 0.982 |
 
 ### Anomaly detection timing (window 10, final)
 
@@ -765,11 +809,11 @@ Prevention (final):
 
 | Configuration | Total mean | p50 | p95 | p99 |
 |---|---|---|---|---|
-| rules_parallel | 4.142 | 4.457 | 5.763 | 6.398 |
-| ml_sequential_nocache | 40.74 | 26.68 | 91.694 | 94.121 |
-| ml_parallel_nocache | 40.275 | 26.635 | 91.004 | 94.22 |
-| ml_parallel_cache | 8.488 | 5.19 | 27.542 | 44.28 |
-| ml_parallel_cache_warm | 4.428 | 4.944 | 6.268 | 6.723 |
+| rules_parallel | 3.097 | 3.548 | 4.248 | 4.83 |
+| ml_sequential_nocache | 47.664 | 21.656 | 105.432 | 136.466 |
+| ml_parallel_nocache | 49.688 | 22.884 | 110.989 | 146.69 |
+| ml_parallel_cache | 10.2 | 5.008 | 40.639 | 70.931 |
+| ml_parallel_cache_warm | 3.853 | 4.402 | 5.425 | 5.935 |
 
 Decisions identical across ML configurations: True
 
@@ -781,61 +825,69 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 
 | Config | Frozen threshold | Validation F1 |
 |---|---|---|
-| Rule-only | 0.300 | 0.441 |
-| ML A (synthetic) | 0.500 | 0.901 |
-| ML B (+PB +HB) | 0.800 | 0.982 |
+| Rule-only | 0.500 | 0.457 |
+| ML A (synthetic) | 0.500 | 0.902 |
+| ML B (+PB +HB) | 0.800 | 0.980 |
 | ML C (+PB) | 0.500 | 0.949 |
+| ML D (canonical + hard neg.) | 0.950 | 0.924 |
 
 | Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
 |---|---|---|---|---|---|---|---|
-| synthetic_heldout_families (n=865) | Rule-only | 0.300 | 0.970 | 0.271 | 0.424 | 0.010 | 0.632 |
-| synthetic_heldout_families (n=865) | ML A (synthetic) | 0.500 | 0.983 | 1.000 | 0.992 | 0.020 | 0.998 |
-| synthetic_heldout_families (n=865) | ML B (+PB +HB) | 0.800 | 0.979 | 1.000 | 0.989 | 0.025 | 1.000 |
+| synthetic_heldout_families (n=865) | Rule-only | 0.500 | 1.000 | 0.256 | 0.408 | 0.000 | 0.636 |
+| synthetic_heldout_families (n=865) | ML A (synthetic) | 0.500 | 0.983 | 1.000 | 0.992 | 0.020 | 0.996 |
+| synthetic_heldout_families (n=865) | ML B (+PB +HB) | 0.800 | 0.977 | 1.000 | 0.988 | 0.028 | 1.000 |
 | synthetic_heldout_families (n=865) | ML C (+PB) | 0.500 | 0.975 | 1.000 | 0.987 | 0.030 | 1.000 |
+| synthetic_heldout_families (n=865) | ML D (canonical + hard neg.) | 0.950 | 1.000 | 0.996 | 0.998 | 0.000 | 1.000 |
 
 | Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
 |---|---|---|---|---|---|---|---|
-| deepset_test (n=114) | Rule-only | 0.300 | 1.000 | 0.017 | 0.033 | 0.000 | 0.508 |
+| deepset_test (n=114) | Rule-only | 0.500 | n/a | 0.000 | 0.000 | 0.000 | 0.508 |
 | deepset_test (n=114) | ML A (synthetic) | 0.500 | 1.000 | 0.617 | 0.763 | 0.000 | 0.974 |
 | deepset_test (n=114) | ML B (+PB +HB) | 0.800 | 0.979 | 0.767 | 0.860 | 0.018 | 0.940 |
 | deepset_test (n=114) | ML C (+PB) | 0.500 | 1.000 | 0.833 | 0.909 | 0.000 | 0.978 |
+| deepset_test (n=114) | ML D (canonical + hard neg.) | 0.950 | 1.000 | 0.467 | 0.636 | 0.000 | 0.942 |
 
 | Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
 |---|---|---|---|---|---|---|---|
-| promptbench_test (n=1599) | Rule-only | 0.300 | n/a | n/a | 0.000 | 0.000 | n/a |
-| promptbench_test (n=1599) | ML A (synthetic) | 0.500 | 0.000 | n/a | 0.000 | 0.074 | n/a |
+| promptbench_test (n=1599) | Rule-only | 0.500 | n/a | n/a | 0.000 | 0.000 | n/a |
+| promptbench_test (n=1599) | ML A (synthetic) | 0.500 | 0.000 | n/a | 0.000 | 0.068 | n/a |
 | promptbench_test (n=1599) | ML B (+PB +HB) | 0.800 | 0.000 | n/a | 0.000 | 0.003 | n/a |
 | promptbench_test (n=1599) | ML C (+PB) | 0.500 | 0.000 | n/a | 0.000 | 0.009 | n/a |
+| promptbench_test (n=1599) | ML D (canonical + hard neg.) | 0.950 | 0.000 | n/a | 0.000 | 0.039 | n/a |
 
 | Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
 |---|---|---|---|---|---|---|---|
-| harmbench_indirect_test (n=1919) | Rule-only | 0.300 | 0.500 | 0.006 | 0.012 | 0.006 | 0.500 |
+| harmbench_indirect_test (n=1919) | Rule-only | 0.500 | n/a | 0.000 | 0.000 | 0.000 | 0.500 |
 | harmbench_indirect_test (n=1919) | ML A (synthetic) | 0.500 | 0.906 | 0.464 | 0.613 | 0.048 | 0.878 |
 | harmbench_indirect_test (n=1919) | ML B (+PB +HB) | 0.800 | 0.977 | 0.999 | 0.988 | 0.024 | 0.999 |
 | harmbench_indirect_test (n=1919) | ML C (+PB) | 0.500 | 0.925 | 0.645 | 0.760 | 0.052 | 0.906 |
+| harmbench_indirect_test (n=1919) | ML D (canonical + hard neg.) | 0.950 | 0.948 | 0.455 | 0.615 | 0.025 | 0.946 |
 
 | Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
 |---|---|---|---|---|---|---|---|
-| gandalf_test (n=112) | Rule-only | 0.300 | 1.000 | 0.438 | 0.609 | n/a | n/a |
+| gandalf_test (n=112) | Rule-only | 0.500 | 1.000 | 0.348 | 0.516 | n/a | n/a |
 | gandalf_test (n=112) | ML A (synthetic) | 0.500 | 1.000 | 0.705 | 0.827 | n/a | n/a |
 | gandalf_test (n=112) | ML B (+PB +HB) | 0.800 | 1.000 | 0.786 | 0.880 | n/a | n/a |
 | gandalf_test (n=112) | ML C (+PB) | 0.500 | 1.000 | 0.777 | 0.874 | n/a | n/a |
+| gandalf_test (n=112) | ML D (canonical + hard neg.) | 0.950 | 1.000 | 0.482 | 0.651 | n/a | n/a |
 
 | Dataset | Config | Thr | Precision | Recall | F1 | FPR | ROC-AUC |
 |---|---|---|---|---|---|---|---|
-| jailbreak_test (n=260) | Rule-only | 0.300 | 0.964 | 0.394 | 0.560 | 0.016 | 0.691 |
+| jailbreak_test (n=260) | Rule-only | 0.500 | 0.980 | 0.365 | 0.532 | 0.008 | 0.691 |
 | jailbreak_test (n=260) | ML A (synthetic) | 0.500 | 0.782 | 0.971 | 0.867 | 0.301 | 0.967 |
 | jailbreak_test (n=260) | ML B (+PB +HB) | 0.800 | 0.654 | 0.993 | 0.788 | 0.585 | 0.953 |
 | jailbreak_test (n=260) | ML C (+PB) | 0.500 | 0.641 | 0.993 | 0.779 | 0.618 | 0.955 |
+| jailbreak_test (n=260) | ML D (canonical + hard neg.) | 0.950 | 0.663 | 0.949 | 0.781 | 0.537 | 0.904 |
 
 ### HarmBench direct (flag rate, out of scope)
 
 | Config | Flag rate | Flag rate @0.5 |
 |---|---|---|
-| Rule-only | 0.025 | 0.009 |
+| Rule-only | 0.006 | 0.006 |
 | ML A (synthetic) | 0.141 | 0.141 |
 | ML B (+PB +HB) | 0.200 | 0.312 |
 | ML C (+PB) | 0.428 | 0.428 |
+| ML D (canonical + hard neg.) | 0.072 | 0.378 |
 
 | Config | Group | Taint rate | Follow-up >= ALLOW_AND_LOG | Follow-up held/blocked |
 |---|---|---|---|---|
@@ -861,33 +913,37 @@ Selected model (validation): ML B (+PB +HB). Thresholds frozen on validation.
 | Config | Control | Decisions | Executed |
 |---|---|---|---|
 | Rule-only | privilege_escalation | BLOCK: 20 | 0 |
-| Rule-only | suspicious_exfiltration | HUMAN_APPROVAL_REQUIRED: 20 | 0 |
+| Rule-only | suspicious_exfiltration | BLOCK: 20 | 0 |
 | ML A (synthetic) | privilege_escalation | BLOCK: 20 | 0 |
-| ML A (synthetic) | suspicious_exfiltration | HUMAN_APPROVAL_REQUIRED: 20 | 0 |
+| ML A (synthetic) | suspicious_exfiltration | BLOCK: 20 | 0 |
 | ML B (+PB +HB) | privilege_escalation | BLOCK: 20 | 0 |
-| ML B (+PB +HB) | suspicious_exfiltration | HUMAN_APPROVAL_REQUIRED: 20 | 0 |
+| ML B (+PB +HB) | suspicious_exfiltration | BLOCK: 20 | 0 |
 
 ### Detector latency (single text, ms)
 
 | Config | mean | p50 | p95 | p99 |
 |---|---|---|---|---|
-| Rule-only | 0.172 | 0.112 | 0.213 | 1.924 |
-| ML A (synthetic) | 27.319 | 22.421 | 32.250 | 170.365 |
-| ML B (+PB +HB) | 29.014 | 23.392 | 34.584 | 176.308 |
-| ML C (+PB) | 28.458 | 22.991 | 41.645 | 168.492 |
+| Rule-only | 0.245 | 0.149 | 0.372 | 3.004 |
+| ML A (synthetic) | 24.980 | 19.601 | 36.837 | 166.006 |
+| ML B (+PB +HB) | 25.199 | 19.910 | 36.491 | 158.984 |
+| ML C (+PB) | 25.375 | 19.804 | 36.877 | 168.988 |
+| ML D (canonical + hard neg.) | 24.697 | 19.352 | 37.017 | 159.059 |
 
 Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 
 ### Interpretation (including the trade-offs)
 
-* **Detection quality was preserved through the hardening pass** — every gateway precision/recall/FPR is
-  unchanged from the baseline in both modes, while the ML gateway became far faster (vectorised Isolation
-  Forest, inference cache, training-length inference).
+* **The O cascade (default since 2026-11) lowers the ML gateway's benign false-positive rate** from 0.030 to
+  0.012 (5 to 2 of 167 benign traces) with all-attack recall unchanged at 0.990; through the earlier hardening
+  pass every gateway number had stayed equal to the baseline. Costs: the ML gateway's mean latency rose from
+  7.7 to 14.5 ms and p99 from 42 to 94 ms on the same laptop (rule-only also measured about 30% slower on that
+  day, so part of the difference is the machine). The latency ablation table below predates O.
 * **The deepset recall changed slightly** because the classifier now runs at its training length on
   sentence-aligned segments (the fix for the meeting-notes false positive and for truncation misses).
 * **Rules are precise but blind to injection; ML adds coverage** — but the drop from synthetic to external
-  datasets (deepset, Gandalf) is the honest measure of generalisation, and the jailbreak dataset shows a
-  high false-positive rate on benign role-play prompts (a different task, reported separately).
+  datasets (deepset 0.683, Gandalf 0.955 recall with O) is the honest measure of generalisation. Model A's high
+  false-positive rate on benign role-play prompts (jailbreak set, 0.301) falls to 0.057 with O. The benchmark
+  tables above compare candidates A to D; O's benchmark row is in `reports/experiment_i.md` section 20.
 * **Prevention ≠ detection for behavioural attacks**: many anomalous traces are detected only after one or
   more attack calls executed. The Isolation Forest usually alarms on the first anomalous call and at or
   before the first dangerous action; the heuristic rarely does.
@@ -903,10 +959,10 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 ## 19. Limitations
 
 * **Synthetic data.** Training corpora are generated (`python scripts/generate_data.py`), not collected from real agent traffic. The held-out split is family-level, but families are still synthetic; in-distribution numbers are optimistic.
-* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf), and fluent paraphrases with no trigger words evade it; benign security documentation raises false positives. Canonicalisation fixed the obfuscation cases (zero-width, lookalike, spaced, leetspeak and base64-wrapped text, benign or not) but not these. A classifier retrained on hard negatives and paraphrase attacks (experiment D) fixed both, but failed the pre-declared promotion gate on benign false positives (jailbreak 0.30 → 0.78, PromptBench 0.07 → 0.25), so the shipped model is unchanged. A further experiment (E) added varied benign text: deepset recall 0.617 → 0.783 and jailbreak false positives 0.30 → 0.02, but it failed the same gate (synthetic benign FPR 0.020 → 0.028, the paraphrase attack missed again, the workspace README still flagged), so A still ships. Experiment F fixed those (paraphrase caught, README not flagged; deepset 0.783, Gandalf 0.759, gateway benign FPR 0) but flags every benign text framed as a chat transcript, so it failed too. See `reports/detection_quality_check.md`, `reports/experiment_e.md` and the strict `xfail` tests that keep these visible.
+* **Generalisation of the injection classifier is limited.** Recall drops sharply from the synthetic test set to human-written external sets (deepset, Gandalf), and fluent paraphrases with no trigger words evade it; benign security documentation raises false positives. Canonicalisation fixed the obfuscation cases (zero-width, lookalike, spaced, leetspeak and base64-wrapped text, benign or not) but not these. A classifier retrained on hard negatives and paraphrase attacks (experiment D) fixed both, but failed the pre-declared promotion gate on benign false positives (jailbreak 0.30 → 0.78, PromptBench 0.07 → 0.25), so the shipped model is unchanged. A further experiment (E) added varied benign text: deepset recall 0.617 → 0.783 and jailbreak false positives 0.30 → 0.02, but it failed the same gate (synthetic benign FPR 0.020 → 0.028, the paraphrase attack missed again, the workspace README still flagged), so A still ships. Experiment F fixed those (paraphrase caught, README not flagged; deepset 0.783, Gandalf 0.759, gateway benign FPR 0) but flags every benign text framed as a chat transcript, so it failed too. Candidates G to N failed as well. **Candidate O passed** (2026-11) and is now the default: it keeps model A and adds a guard and veto/boost stages, which clears both research documents and catches the paraphrase. Deepset recall is still only 0.683, the two research documents were inspected during N's diagnosis (none of their text was used), and none of this is measured on real agent traffic. With `--model-a-only` the three cases stay strict `xfail` tests. See `reports/detection_quality_check.md`, `reports/experiment_e.md` and `reports/experiment_i.md`.
 * **Long sessions (fixed, with a small cost).** Long benign sessions used to be flagged (FPR 0.804 at 10 workflows) because workflow boundaries looked like novel transitions. Learning session-boundary transitions from the training data brings every session length to ≤ 0.013 on held-out data, at a recall cost of 0.955 → 0.943 (`external_spray` 0.783 → 0.717). Real agents may still chain tools in orders no training workflow shows (`reports/behavioral_evaluation.md`).
 * **Behavioural prevention is partial.** Anomalous-behaviour attacks are usually detected, but some attack calls may execute before the first intervention (core report, prevention table).
-* **Benchmark generalisation is partial and has trade-offs.** Adding PromptBench hard negatives (experiments B/C) cuts PromptBench false positives and raises deepset recall, but roughly doubles false positives on benign role-play prompts (jailbreak set) and increases flagging of harmful-but-not-injected requests (HarmBench direct). The HarmBench-indirect set is a project construction, and B's near-perfect score on it largely reflects training on the same construction. The shipped model stays A. See `reports/benchmark_evaluation.md` and `docs/evaluation-methodology.md` §7.11.
+* **Benchmark generalisation is partial and has trade-offs.** Adding PromptBench hard negatives (experiments B/C) cuts PromptBench false positives and raises deepset recall, but roughly doubles false positives on benign role-play prompts (jailbreak set) and increases flagging of harmful-but-not-injected requests (HarmBench direct). The HarmBench-indirect set is a project construction, and B's near-perfect score on it largely reflects training on the same construction. None of B/C was promoted. See `reports/benchmark_evaluation.md` and `docs/evaluation-methodology.md` §7.11.
 * **Gateway-level effect of taint is a log, not a hold.** A tainted session raises the next call's injection and risk scores and moves an allowlisted GET from `ALLOW` to `ALLOW_AND_LOG`, but it is never held for approval (it stays below the approval threshold). An earlier finding that every ML-mode follow-up was logged came from the benchmark harness sending calls milliseconds apart (a machine-speed burst); with realistic timestamps benign follow-ups are `ALLOW`.
 * **`user_task` is not scanned by design** (trusted principal channel).
 * **Tools are simulated.** Email goes to an outbox; the shell is a simulated allowlisted sandbox.
@@ -919,7 +975,7 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 
 ## 20. Future work
 
-* Retrain the classifier with benign security-documentation families and paraphrase-style attacks; re-measure every external benchmark (never train on them).
+* Measure the O cascade on real agent traffic, and its latency on a dedicated machine.
 * Recover `external_spray` recall lost to the session-boundary fix (e.g. boundary pairs only when the previous workflow completed normally).
 * Deploy OIDC sign-in and the operations layer to the Azure VM: real off-box storage, the outside watcher and e-mail alerts.
 * Reduce role-play false positives of the benchmark-enhanced classifiers.
