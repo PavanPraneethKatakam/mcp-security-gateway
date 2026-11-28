@@ -180,24 +180,21 @@ Secret rotation: §8 and `docs/operations-rotation.md`. Per-person sign-in (OIDC
 before `up -d`. It keeps every secret, turns `GATEWAY_APPROVAL_SECRET` into the keyring entry `default` (pending
 approvals keep verifying), adds the rotation-only Redis password and writes `secrets/users.acl`.
 
-## 7. Public deployment (Azure for Students) — TESTED
+## 7. Public deployment (Azure for Students)
 
 One Ubuntu 24.04 VM (northcentralus, Standard_B2als_v2: 2 vCPU, 4 GB + 2 GB swap) runs the production-style stack
 unchanged except for `deploy/azure/docker-compose.azure.yml`: real hostnames (`console.<ip>.sslip.io`,
 `api.<ip>.sslip.io`), ports 80/443, and `CADDY_TLS_MODE=acme` (Caddy automatic HTTPS; no e-mail address registered).
 SSH is allowed only from the owner's IP. Secrets were generated on the VM and never committed.
 
-Result (`reports/azure_deployment_check.md`): **34/34 checks passed from the public internet with normal certificate
-verification** (Let's Encrypt), including login/role/impersonation checks, admin routes refused on the console, body
-limit, held → approved → executed once → replay 409, audit verification, security headers, both models loaded,
-and no credential in the container logs. The console was loaded in headless Chromium with strict TLS: no errors.
+The deployment was deleted on 2026-11-27; this section remains as setup instructions.
 
 Issues found only on a real Linux host (fixed): the key-digest file and the model weights were mode 600 and unreadable
 by the container user (uid 10001) through bind mounts.
 
 Operations and cost: see `deploy/azure/README.md` (≈ $40/month running 24/7 including disk and IP, ≈ $14/month deallocated;
 paid from the $100 student credit). After `az vm deallocate` + `az vm start` the stack restarts by itself
-(`restart: unless-stopped`; site back 57 s after start, 34/34 checks passed). Still not covered: backups, monitoring/alerting, multi-VM.
+(`restart: unless-stopped`; site back 57 s after start). Still not covered: backups, monitoring/alerting, multi-VM.
 The VM runs the Basic-Auth stack; moving it to this version needs `make_secrets.py --upgrade` (§6). SSO (§9) is
 configured but has not been deployed there.
 
