@@ -40,17 +40,17 @@ Trained anomaly model with 8000 sequences and 71776 windows in 2.28s; saved to /
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 6697.90it/s]
 [bench] scored ml:H_ensemble_A_Glr
 Traceback (most recent call last):
-  File "/Users/praneethkatakam/Projects/mcp-security-gateway/scripts/evaluate.py", line 45, in <module>
+  File "~/Projects/mcp-security-gateway/scripts/evaluate.py", line 45, in <module>
     bench_main(passthrough)
     ~~~~~~~~~~^^^^^^^^^^^^^
-  File "/Users/praneethkatakam/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 752, in main
+  File "~/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 752, in main
     rep = run(Path(args.out), args.limit, args.gateway_per_set, args.skip_gateway)
-  File "/Users/praneethkatakam/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 438, in run
+  File "~/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 438, in run
     "models": {e: _model_meta(e) for e in EXPERIMENTS},
                   ~~~~~~~~~~~^^^
-  File "/Users/praneethkatakam/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 459, in _model_meta
+  File "~/Projects/mcp-security-gateway/training/evaluate_benchmarks.py", line 459, in _model_meta
     return {"path": str(model_dir(experiment).relative_to(ROOT)), "train_sets": EXPERIMENT_TRAIN[experiment]} | {
                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
   File "/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py", line 490, in relative_to
     raise ValueError(f"{str(self)!r} is not in the subpath of {str(other)!r}")
-ValueError: 'app/models/experiments/H_ensemble_A_Glr' is not in the subpath of '/Users/praneethkatakam/Projects/mcp-security-gateway'
+ValueError: 'app/models/experiments/H_ensemble_A_Glr' is not in the subpath of '~/Projects/mcp-security-gateway'

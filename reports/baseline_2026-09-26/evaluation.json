@@ -399,7 +399,7 @@
     "model": {
       "mode": "ml",
       "model_available": true,
-      "model_dir": "/Users/praneethkatakam/Projects/mcp-security-gateway/app/models/prompt_classifier",
+      "model_dir": "~/Projects/mcp-security-gateway/app/models/prompt_classifier",
       "load_error": null,
       "inference_max_length": 128,
       "cache": {

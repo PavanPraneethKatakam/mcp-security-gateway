@@ -3,7 +3,7 @@
 set -e
 export HF_HUB_OFFLINE=1
 cd "$(dirname $0)/../.."
-N=$PWD/app/models/experiments/N_cascade; O=reports/n_eval; P=${PY:-/Users/praneethkatakam/Projects/mcp-security-gateway/.venv/bin/python}
+N=$PWD/app/models/experiments/N_cascade; O=reports/n_eval; P=${PY:-$HOME/Projects/mcp-security-gateway/.venv/bin/python}
 mkdir -p $O
 [ -f $O/N_canon/evaluation_extended.json ] || GATEWAY_INJECTION_MODEL_DIR=$N $P training/evaluate_extended.py --skip anomaly --out $O/N_canon > $O/ext_N.log 2>&1
 [ -f $O/bench_N/benchmark_evaluation.json ] || $P training/evaluate_benchmarks.py --experiments A_synthetic_baseline N_cascade --out $O/bench_N > $O/bench_N.log 2>&1

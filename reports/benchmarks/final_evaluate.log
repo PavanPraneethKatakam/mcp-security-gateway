@@ -6,7 +6,7 @@ Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 13790.95it/s]
 [eval] injection classifier in 21.4s
 [eval] anomaly detector in 5.4s
-[eval] wrote /Users/praneethkatakam/Projects/mcp-security-gateway/reports/evaluation.json, evaluation.csv, evaluation.md and 6 figures
+[eval] wrote ~/Projects/mcp-security-gateway/reports/evaluation.json, evaluation.csv, evaluation.md and 6 figures
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 13425.08it/s]
 [ext] generalisation in 42.9s
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 12453.82it/s]
@@ -17,7 +17,7 @@ Trained anomaly model with 8000 sequences and 71776 windows in 3.14s; saved to /
 [ext] anomaly in 30.3s
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 22071.93it/s]
 [ext] long sessions in 104.3s
-[ext] wrote /Users/praneethkatakam/Projects/mcp-security-gateway/reports/evaluation_extended.json, evaluation_extended.md and 5 figures
+[ext] wrote ~/Projects/mcp-security-gateway/reports/evaluation_extended.json, evaluation_extended.md and 5 figures
 [bench] scored rules
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 12245.80it/s]
 [bench] scored ml:A_synthetic_baseline
@@ -30,4 +30,4 @@ Trained anomaly model with 8000 sequences and 71776 windows in 3.14s; saved to /
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 14404.37it/s]
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 13334.79it/s]
 Loading weights:   0%|          | 0/104 [00:00<?, ?it/s]Loading weights: 100%|██████████| 104/104 [00:00<00:00, 5613.42it/s]
-[bench] wrote /Users/praneethkatakam/Projects/mcp-security-gateway/reports/benchmark_evaluation.{json,csv,md} and 7 figures; selected ml:B_synthetic_plus_benchmarks
+[bench] wrote ~/Projects/mcp-security-gateway/reports/benchmark_evaluation.{json,csv,md} and 7 figures; selected ml:B_synthetic_plus_benchmarks
