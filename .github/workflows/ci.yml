@@ -24,8 +24,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq redis-server
       - name: Install dependencies (CPU-only torch)
         run: |
-          pip install --index-url https://download.pytorch.org/whl/cpu torch
-          pip install -r requirements.txt
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install -r requirements.txt
       - name: Byte-compile every module
         run: python -m compileall -q app scripts training tests
       - name: Validate the security policy
@@ -36,7 +36,7 @@ jobs:
           python scripts/build_hardneg.py
           python scripts/train.py --model anomaly
       - name: Tests (unit, integration, security, API, Redis)
-        run: pytest -q -rs
+        run: python -m pytest -q -rs
       - name: Evaluation smoke test
         run: python scripts/evaluate.py --limit 5 --core-only --out /tmp/eval-smoke
 

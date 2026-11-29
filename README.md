@@ -17,7 +17,7 @@ and no API keys are needed. Tested on macOS (Apple silicon) and Ubuntu (CI).
 git clone https://github.com/PavanPraneethKatakam/mcp-security-gateway.git
 cd mcp-security-gateway
 python3 -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 
 # 2. Download the trained models (1.6 GB, SHA-256 checked) from the release "models-v2"
 python scripts/download_models.py   # --model-a-only: 268 MB, serves model A instead of the default O cascade
@@ -28,11 +28,17 @@ python scripts/build_hardneg.py
 
 # 4. Check it works: the seven attack scenarios, then the test suite
 python scripts/demo.py          # expect: 7/7 scenarios behaved as expected
-pytest -q                       # expect: 1111 passed, 10 skipped (about 2 minutes)
+python -m pytest -q             # expect: 1111 passed, 10 skipped (about 2 minutes)
 
 # 5. Run the gateway and open the web console
-uvicorn app.main:app            # then open http://127.0.0.1:8000/
+python -m uvicorn app.main:app  # then open http://127.0.0.1:8000/
 ```
+
+> **Why `python -m ...`?** Every command runs through the virtual environment's own Python, so a `pytest`, `pip` or
+> `uvicorn` installed elsewhere on your machine (for example an old system Python) can't be picked up by mistake.
+> If a bare `pytest` fails with `TypeError: required field "lineno" missing from alias`, that is an old pytest from
+> outside the venv: use `python -m pytest -q` (or run `hash -r` in zsh/bash, or open a new terminal).
+> Check the venv is active with `python -c "import sys; print(sys.prefix)"`; it should end in `.venv`.
 
 Or run steps 2 to 4 plus the evaluation with one command: `python scripts/reproduce.py`
 (`--quick` skips the evaluation; `--train` trains the models instead of downloading them).
@@ -62,9 +68,9 @@ close to the reported one but not bit-identical across hardware.
 |---|---|
 | `python scripts/download_models.py --check` | `ok` for all three (model A, Isolation Forest, O cascade) |
 | `python scripts/demo.py` | `7/7 scenarios behaved as expected` (decisions in [section 15](#15-attack-scenarios)) |
-| `pytest -q` | `1111 passed, 10 skipped`. The skips need optional benchmark data and experiment corpora. Redis tests also skip when `redis-server` is not installed. With `--model-a-only` the three former known limitations run as strict xfails. |
+| `python -m pytest -q` | `1111 passed, 10 skipped`. The skips need optional benchmark data and experiment corpora. Redis tests also skip when `redis-server` is not installed. With `--model-a-only` the three former known limitations run as strict xfails. |
 | `python scripts/evaluate.py --skip-benchmarks` | detection numbers equal to the committed `reports/evaluation*.md` |
-| `uvicorn app.main:app` | web console at `http://127.0.0.1:8000/`. Run the attack simulations from its *Attack simulations* tab. |
+| `python -m uvicorn app.main:app` | web console at `http://127.0.0.1:8000/`. Run the attack simulations from its *Attack simulations* tab. |
 
 Optional extras (not needed for the results above): the PromptBench/HarmBench benchmark evaluation
 (`python scripts/setup.py --with-benchmarks`, then train experiments B and C, see [section 9](#9-model-training)),
@@ -256,7 +262,8 @@ A Streamlit UI that reads the gateway API (`GATEWAY_API_URL`): events, decisions
 Developed on **Python 3.14**; also tested on **Python 3.11** (CI). The quickest path is [Reproduce in five steps](#reproduce-in-five-steps).
 
 ```bash
-python -m venv .venv && pip install -r requirements.txt   # or the exact environment: requirements.lock
+python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt            # or the exact environment: requirements.lock
 python scripts/setup.py                 # base setup
 python scripts/setup.py --with-injection  # also fetch the external injection dataset / injection extras
 ```
@@ -414,7 +421,7 @@ The 28 features cover tool-category fractions, external/sensitive/violation frac
 ## 10. Running the gateway
 
 ```bash
-uvicorn app.main:app --reload
+python -m uvicorn app.main:app --reload
 ```
 
 Serves the FastAPI app on `http://127.0.0.1:8000`. To run the gateway with the rule-only baseline instead of ML, set `GATEWAY_DETECTION_MODE=rules` before starting (`GATEWAY_DETECTION_MODE=ml|rules`).
@@ -492,13 +499,13 @@ All API-supplied text is HTML-escaped before rendering, because tool arguments a
 ### Streamlit dashboard (alternative)
 
 ```bash
-streamlit run dashboard/app.py
+python -m streamlit run dashboard/app.py
 ```
 
 The dashboard reads the gateway API. Point it at the service with `GATEWAY_API_URL` (default `http://127.0.0.1:8000`):
 
 ```bash
-GATEWAY_API_URL=http://127.0.0.1:8000 streamlit run dashboard/app.py
+GATEWAY_API_URL=http://127.0.0.1:8000 python -m streamlit run dashboard/app.py
 ```
 
 Run it from the repository root so the dark theme in `.streamlit/config.toml` is picked up. Tabs:
@@ -515,7 +522,7 @@ Run it from the repository root so the dark theme in `.streamlit/config.toml` is
 ## 13. Running tests
 
 ```bash
-pytest -q
+python -m pytest -q
 ```
 
 Unit, integration, security (adversarial, approval, API, policy), and regression tests.

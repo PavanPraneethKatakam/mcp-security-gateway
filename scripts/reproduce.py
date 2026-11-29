@@ -1,4 +1,4 @@
-"""Reproduce the project end to end from a fresh clone (run after ``pip install -r requirements.txt``).
+"""Reproduce the project end to end from a fresh clone (run after ``python -m pip install -r requirements.txt``).
 
     python scripts/reproduce.py            # models -> data -> 7 attack scenarios -> tests -> evaluation
     python scripts/reproduce.py --quick    # skip the evaluation (about 2 minutes in total)
@@ -8,7 +8,7 @@ Steps:
   1. models     download the trained models from the GitHub release (SHA-256 checked), or train them (--train)
   2. data       regenerate the synthetic corpora and hard negatives (seed 42, deterministic)
   3. scenarios  run the seven attack scenarios through the real gateway (expect 7/7)
-  4. tests      pytest -q
+  4. tests      python -m pytest -q
   5. evaluate   core + extended evaluation -> reports/evaluation*.md (the benchmark part needs experiment
                 models B and C, see README section 9, so it is skipped here)
 
@@ -53,7 +53,7 @@ def main() -> None:
     if not args.quick:
         step("evaluate", "scripts/evaluate.py", "--skip-benchmarks")
         print("\nReports: reports/evaluation.md, reports/evaluation_extended.md, reports/figures/")
-    print("\nAll steps passed. Start the gateway with: uvicorn app.main:app   then open http://127.0.0.1:8000/")
+    print("\nAll steps passed. Start the gateway with: python -m uvicorn app.main:app   then open http://127.0.0.1:8000/")
 
 
 if __name__ == "__main__":

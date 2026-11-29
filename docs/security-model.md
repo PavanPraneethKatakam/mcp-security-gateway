@@ -13,7 +13,7 @@ Status legend: **IMPLEMENTED** · **EVALUATED** · **LIMITATION**.
 
 | Behaviour | development | production |
 |---|---|---|
-| Unauthenticated loopback requests | allowed as principal `local-dev` with `GATEWAY_DEV_LOCAL_ROLE` (default `admin`) so `uvicorn app.main:app --reload` + the web console work unchanged | refused (401) |
+| Unauthenticated loopback requests | allowed as principal `local-dev` with `GATEWAY_DEV_LOCAL_ROLE` (default `admin`) so `python -m uvicorn app.main:app --reload` + the web console work unchanged | refused (401) |
 | `GATEWAY_DEV_TRUSTED_CIDRS` | extra networks treated like loopback (e.g. Docker bridge) | ignored |
 | API keys | optional | **required** — startup fails without at least one |
 | `GATEWAY_APPROVAL_SECRET` | random per process if unset | **required**, ≥ 32 characters, shared by replicas |

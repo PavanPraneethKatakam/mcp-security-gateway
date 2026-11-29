@@ -6,18 +6,18 @@ Three modes, kept separate:
 
 | Mode | How | Auth | State | Client timestamps |
 |---|---|---|---|---|
-| Local research | `uvicorn app.main:app --reload` | loopback = dev admin | memory (or sqlite) | trusted |
+| Local research | `python -m uvicorn app.main:app --reload` | loopback = dev admin | memory (or sqlite) | trusted |
 | Docker / test | `docker compose up --build` | dev mode, Docker bridge trusted | Redis | trusted (scenario runner simulates time) |
 | Production-style | `docker compose -f docker-compose.yml -f deploy/production/docker-compose.prod.yml ...` | HTTPS proxy + API keys | Redis with password | **not** trusted |
 
 ## 1. Local development (primary workflow) — TESTED
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt            # or the exact environment: pip install -r requirements.lock
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install -r requirements.txt  # or the exact environment: python -m pip install -r requirements.lock
 python scripts/setup.py                    # sandbox, synthetic data (seed 42), Isolation Forest
 python scripts/train.py --model injection  # optional, slow: DistilBERT classifier
-uvicorn app.main:app --reload              # http://127.0.0.1:8000  → web console at /ui/
+python -m uvicorn app.main:app --reload    # http://127.0.0.1:8000  → web console at /ui/
 ```
 
 Defaults: `GATEWAY_ENV=development`, in-memory state, no API keys needed from the local browser
@@ -31,7 +31,7 @@ authentication locally:
 python scripts/create_api_key.py --name me --role operator     # prints the key once + config entry
 export GATEWAY_API_KEYS="me:operator:<sha256 printed above>"
 export GATEWAY_DEV_LOCAL_ROLE=none                              # disable the dev principal
-uvicorn app.main:app
+python -m uvicorn app.main:app
 curl -H "Authorization: Bearer <key>" http://127.0.0.1:8000/events
 ```
 
@@ -109,7 +109,7 @@ First GitHub run (private repository, x86-64 `ubuntu-latest`): **test** job 413 
 `.github/workflows/ci.yml`, two jobs, no secrets:
 
 - **test** — Python 3.11, `redis-server` from apt, CPU-only torch + `requirements.txt`, byte-compile,
-  policy validation, synthetic data + Isolation Forest (seed 42), `pytest -q -rs`, evaluation smoke test
+  policy validation, synthetic data + Isolation Forest (seed 42), `python -m pytest -q -rs`, evaluation smoke test
   (`scripts/evaluate.py --limit 5 --core-only`). Model weights are not committed, so classifier tests skip
   and the gateway uses its rule fallback; the Redis tests run against the apt `redis-server`.
 - **docker** — builds the image, waits for the container health check, sends a privilege-escalation call
