@@ -1,6 +1,6 @@
 """Assemble reports/final_report.md from the generated reports; nothing is typed by hand.
 
-    pytest -q --junitxml=reports/junit.xml          # test evidence
+    python -m pytest -q --junitxml=reports/junit.xml          # test evidence
     python scripts/evaluate.py                      # core + extended + benchmark reports
     python training/evaluate_behavioral.py --validation datasets/anomaly_validation
     python scripts/benchmark_latency.py --per-type 20
@@ -48,7 +48,7 @@ def sha(p: Path) -> str:
 def tests_section() -> list[str]:
     p = R / "junit.xml"
     if not p.exists():
-        return ["Test evidence missing: run `pytest -q --junitxml=reports/junit.xml`.", ""]
+        return ["Test evidence missing: run `python -m pytest -q --junitxml=reports/junit.xml`.", ""]
     by_file: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for tc in ET.parse(p).getroot().iter("testcase"):
         path = tc.get("classname", "").replace(".", "/")

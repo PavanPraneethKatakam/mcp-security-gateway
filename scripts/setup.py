@@ -36,7 +36,7 @@ def check_dependencies() -> bool:
             importlib.import_module(mod)
         except ImportError:
             print(f"  optional {mod} not installed ({why} unavailable; rule-based fallback will be used)")
-    print("dependencies:", "ok" if ok else "missing — run: pip install -r requirements.txt")
+    print("dependencies:", "ok" if ok else "missing — run: python -m pip install -r requirements.txt")
     return ok
 
 
@@ -67,7 +67,7 @@ def main() -> None:
     if args.with_benchmarks:
         run("training/benchmarks.py", "download")
         run("training/benchmarks.py", "build")
-    print("\nSetup complete. Next: uvicorn app.main:app  |  python scripts/demo.py  |  pytest -q")
+    print("\nSetup complete. Next: python -m uvicorn app.main:app  |  python scripts/demo.py  |  python -m pytest -q")
 
 
 if __name__ == "__main__":

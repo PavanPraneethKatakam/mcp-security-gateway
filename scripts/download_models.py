@@ -16,7 +16,7 @@ never be loaded).
     python scripts/download_models.py --from DIR       # files already downloaded from the release page
     python scripts/download_models.py --check          # only verify what is installed
 
-Standard library only, so it runs before or after ``pip install``. To train the models yourself instead:
+Standard library only, so it runs before or after ``python -m pip install``. To train the models yourself instead:
 ``python scripts/setup.py --with-injection`` (about 40 minutes on an Apple GPU, longer on CPU).
 """
 
