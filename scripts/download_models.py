@@ -11,7 +11,7 @@ checked against the SHA-256 pinned below before it is installed, and every file 
 its ``MANIFEST.sha256``; a mismatch is refused (the anomaly model is a joblib pickle, so an unverified file must
 never be loaded).
 
-    python scripts/download_models.py                  # via the GitHub CLI (gh auth login) or GITHUB_TOKEN
+    python scripts/download_models.py                  # public release; falls back to the GitHub CLI or GITHUB_TOKEN
     python scripts/download_models.py --model-a-only   # skip the 1.2 GB cascade; the gateway then serves model A
     python scripts/download_models.py --from DIR       # files already downloaded from the release page
     python scripts/download_models.py --check          # only verify what is installed
@@ -110,6 +110,21 @@ def install_bundle(archive: Path, target: Path) -> None:
         unpacked.rename(target)
 
 
+def fetch_public(dest: Path, names: list[str]) -> bool:
+    """Download from the public release URL (no sign-in needed). False if any file fails."""
+    for name in names:
+        url = f"https://github.com/{REPO}/releases/download/{TAG}/{name}"
+        print(f"downloading {name} ...")
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "download-models"})
+            with urllib.request.urlopen(req, timeout=1800) as resp, (dest / name).open("wb") as out:
+                shutil.copyfileobj(resp, out, 1 << 20)
+        except OSError as exc:  # URLError/HTTPError and disk errors
+            print(f"public download of {name} failed ({exc}); trying the GitHub CLI or GITHUB_TOKEN")
+            return False
+    return True
+
+
 def fetch_with_gh(dest: Path, names: list[str]) -> bool:
     if shutil.which("gh") is None:
         return False
@@ -180,13 +195,13 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp)
-        if not fetch_with_gh(dest, names):
+        if not fetch_public(dest, names) and not fetch_with_gh(dest, names):
             token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
             if not token:
                 why = ("`gh release download` failed (see its message above: not signed in, network, disk space?)"
                        if shutil.which("gh") else "the GitHub CLI is not installed")
                 sys.exit(
-                    f"Could not download: {why}. Run `gh auth login`, or set GITHUB_TOKEN.\n"
+                    f"Could not download: the public download failed and {why}. Check the network, or run `gh auth login`, or set GITHUB_TOKEN.\n"
                     "The full download needs about 1.7 GB free in the temp folder plus 1.7 GB under app/models.\n"
                     f"Alternatively download {', '.join(names)} from\n"
                     f"  https://github.com/{REPO}/releases/tag/{TAG}\n"

@@ -9,7 +9,7 @@ Graduate project. The gateway sits between AI agents and sandboxed MCP tools, in
 ## Reproduce in five steps
 
 Requirements: **Python 3.11 or newer** (tested on 3.11 and 3.14), git, about 3 GB of disk for the dependencies,
-and the [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`) to download the trained models. No GPU
+and an internet connection to download the trained models from the public release (no GitHub sign-in). No GPU
 and no API keys are needed. Tested on macOS (Apple silicon) and Ubuntu (CI).
 
 ```bash
@@ -55,10 +55,10 @@ and an NLI model to confirm borderline attacks. It is installed in `app/models/i
 directory is absent (`--model-a-only`, or a model you trained yourself) the gateway serves model A alone, and
 `GET /health` shows which `model_dir` is loaded.
 
-**Without the GitHub CLI**, download `model.safetensors`, `isolation_forest.joblib` and
+**Offline or behind a proxy?** Download `model.safetensors`, `isolation_forest.joblib` and
 `injection_cascade.tar.gz` from the
 [models-v2 release](https://github.com/PavanPraneethKatakam/mcp-security-gateway/releases/tag/models-v2) in a
-browser and run `python scripts/download_models.py --from ~/Downloads`. Setting `GITHUB_TOKEN` also works.
+browser and run `python scripts/download_models.py --from ~/Downloads`. The GitHub CLI or `GITHUB_TOKEN` is used as a fallback.
 **To train from scratch instead**, run `python scripts/train.py --model all --seed 42` after step 3 (about
 40 minutes on an Apple GPU, longer on CPU). This retrains model A, which is then served alone; the O cascade is
 rebuilt with `training/build_cascade_stack.py` (see `reports/experiment_i.md`). A retrained classifier comes out
@@ -975,7 +975,7 @@ Behavioural detection by session length: `reports/behavioral_evaluation.md`.
 * **Tools are simulated.** Email goes to an outbox; the shell is a simulated allowlisted sandbox.
 * **Development mode trusts loopback clients.** Production mode requires keys. The frozen console sends no credentials; `deploy/production` provides the authenticating proxy (Basic Auth over TLS → one shared operator identity, so console actions are attributed to `console-operator`, not to a person). With `docker-compose.oidc.yml`, sign-in goes through OIDC single sign-on instead: actions are attributed to each person and separation of duties applies. This was tested locally with a Keycloak realm (`reports/identity_check_run.md`), not with a production identity provider.
 * **Audit store per host.** Shared state (sessions, approvals, rate limits) works across hosts with Redis, but each deployment volume keeps its own SQLite audit chain; the chain is unkeyed SHA-256 (detects edits by anyone who does not rewrite the rest of the chain). The ops sidecar ships each chain and its chain heads to a create-only off-box store, where an outside verifier checks them, so a rewrite on the host becomes visible off the host (`docs/operations.md`).
-* **CI runs on GitHub** (private repository; first run on GitHub-hosted x86-64 runners: test job 413 passed / 30 skipped, docker job passed). The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
+* **CI runs on GitHub** (first run on GitHub-hosted x86-64 runners: test job 413 passed / 30 skipped, docker job passed). The production-style stack was tested on one machine with Caddy's internal CA, not on real infrastructure.
 * **Security-hardened research prototype, not production-ready.** Deployment controls are implemented and tested locally; there is no evidence from real agent traffic. OIDC sign-in, secret rotation and the operations layer were tested locally in Docker (`reports/identity_check_run.md`, `reports/operations_check.md`) but have not run on real cloud infrastructure, real cloud storage or the outside watcher.
 
 ---
